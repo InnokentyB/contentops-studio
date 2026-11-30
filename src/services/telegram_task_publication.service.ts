@@ -1,3 +1,4 @@
+import {assertVkRemoteRelease} from './vk_remote_owner_release.service';
 import { isVkPublicationPlatform, vkPublicationAdapterRequired } from './vk_publication_route_contract';
 import { isVkRemoteDeliveryReady } from './vk_remote_delivery.client';
 import prisma from '../db';
@@ -12,6 +13,7 @@ import { resolveTask1100StoryFrames, TASK1100_STORY, type TelegramStoryFrame } f
 
 type PublicationTaskArgs = { projectId: number; taskId: number; dryRun?: boolean; idempotencyKey?: string };
 type Dependencies = {
+    verifyVkRemoteRelease?: typeof assertVkRemoteRelease;
     prisma: any;
     publisher: {
         publishTelegramTaskMtproto(args: { projectId: number; taskId: number; channel: any; text: string; imageUrl?: string }): Promise<any>;
@@ -184,6 +186,7 @@ export class TelegramTaskPublicationService {
 
     async execute(args: PublicationTaskArgs) {
         const { prisma: db, publisher, publicationFacts } = this.dependencies;
+        const verifyVkRemoteRelease = this.dependencies.verifyVkRemoteRelease ?? assertVkRemoteRelease;
         const idempotencyKey = args.idempotencyKey?.trim() || null;
         if (!args.dryRun && !idempotencyKey) {
             throw new Error('[IDEMPOTENCY_KEY_REQUIRED] Live task publication requires idempotencyKey');
@@ -210,7 +213,10 @@ export class TelegramTaskPublicationService {
         if (task.publication_mode === 'approval_required') {
             throw new Error('[OWNER_RELEASE_REQUIRED] Accepted content is not authorization to publish this task');
         }
-        if (task.publication_mode === 'owner_released') {
+        const vkRemoteFeed = task.channel?.type === 'vk' && task.visual_placement === 'feed';
+        if (task.publication_mode === 'owner_released' && vkRemoteFeed) {
+            await db.$transaction(async (tx: import('@prisma/client').Prisma.TransactionClient) => { await verifyVkRemoteRelease(tx, task, args.projectId); }, { isolationLevel: 'Serializable' });
+        } else if (task.publication_mode === 'owner_released') {
             const releaseCommand = task.id === 1099
                 ? 'ba_release_telegram_task1099_personal_story'
                 : 'ba_release_approved_telegram_task';
@@ -272,6 +278,7 @@ export class TelegramTaskPublicationService {
 
         const prepared = prepareTaskPayload(task, args.dryRun === true);
         const routeAuthorized = task.publication_mode === 'connector_auto'
+            || (vkRemoteFeed && remoteVkReady && task.publication_mode === 'owner_released')
             || (prepared.channelType === 'telegram' && !prepared.isStory && task.publication_mode === 'owner_released')
             || (prepared.isTelegramStory && task.publication_mode === 'owner_released')
             || (prepared.isStory && task.publication_mode === 'browser_required');
@@ -327,6 +334,7 @@ export class TelegramTaskPublicationService {
         const claimableStatuses = prepared.isStory ? [...CLAIMABLE_STATUSES, 'browser_required'] : CLAIMABLE_STATUSES;
         const startedAt = new Date().toISOString();
         const claimed = await db.$transaction(async (tx: any) => {
+            if (vkRemoteFeed && task.publication_mode === 'owner_released') await verifyVkRemoteRelease(tx, task, args.projectId);
             const result = await tx.contentItem.updateMany({
                 where: {
                     id: task.id, project_id: args.projectId, status: { in: claimableStatuses },
@@ -359,7 +367,7 @@ export class TelegramTaskPublicationService {
                 } });
             }
             return result;
-        });
+        }, vkRemoteFeed ? { isolationLevel: 'Serializable' } : undefined);
         if (claimed.count !== 1) {
             const latest = await db.contentItem.findFirst({
                 where: { id: task.id, project_id: args.projectId }, select: { status: true }
