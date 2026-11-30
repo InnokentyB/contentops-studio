@@ -71,3 +71,12 @@ test('VRL10 public release errors are actionable and never expose raw exception 
  const unknown=vkRemoteReleaseDiagnostic(Error('CANARY_TOKEN_DATABASE_ERROR'));assert.equal(unknown.isError,true);assert.equal(unknown.structuredContent.code,'VK_REMOTE_RELEASE_UNAVAILABLE');assert.ok(!JSON.stringify(unknown).includes('CANARY'));
  const known=vkRemoteReleaseDiagnostic(Error('[DELIVERY_ATTEMPT_EXISTS] CANARY_SECRET'));assert.equal(known.structuredContent.code,'DELIVERY_ATTEMPT_EXISTS');assert.match(known.structuredContent.action,/Reconcile/);assert.ok(!JSON.stringify(known).includes('CANARY'));
 });
+test('VRL11 registered remote Clip routing retains video payload and exact provider identity',async t=>{
+ process.env.TELEGRAM_BOT_TOKEN||='test:fixture';process.env.SUPABASE_URL||='https://example.supabase.co';process.env.SUPABASE_KEY||='fixture';
+ const{TelegramTaskPublicationService}=require('../../src/services/telegram_task_publication.service.ts');const f=fixture();
+ Object.assign(f.task,{publication_mode:'connector_auto',visual_placement:'clip'});Object.assign(f.task.selected_asset,{placement:'clip',file_url:'https://assets.example.invalid/clip.mp4',provenance:{planner_storage:{mime_type:'video/mp4'}}});
+ const prior={...process.env};Object.assign(process.env,{VK_DELIVERY_ENDPOINT:conf.endpoint,VK_DELIVERY_BEARER_TOKEN:conf.bearerToken,VK_DELIVERY_INSTALLATION_ID:conf.installationId,VK_DELIVERY_PROJECT_ID:'71',VK_DELIVERY_ACCOUNT_ID:conf.accountId});t.after(()=>{for(const k of Object.keys(process.env))if(!(k in prior))delete process.env[k];Object.assign(process.env,prior);});
+ f.tx.projectMember.findFirst=async()=>({user_id:51});f.tx.workflowEvent.findUnique=async()=>null;f.tx.contentItem.updateMany=async()=>({count:1});f.tx.contentItem.update=async()=>f.task;let calls=0;
+ const service=new TelegramTaskPublicationService({prisma:{...f.tx,$transaction:fn=>fn(f.tx)},publisher:{publishVkTask:async payload=>{calls++;assert.equal(payload.placement,'clip');assert.equal(payload.videoUrl,f.task.selected_asset.file_url);assert.equal(payload.imageUrl,undefined);return{publishedLink:'https://vk.com/clip-7654321_502',metrics:{vk_owner_id:conf.accountId,vk_object_id:'clip-7654321_502'}};}},publicationFacts:{record:async()=>{}}});
+ const result=await service.execute({projectId:71,taskId:81,idempotencyKey:'fixture-clip-route'});assert.equal(result.mode,'published');assert.equal(result.delivery_method,'vk_remote_adapter');assert.equal(calls,1);
+});

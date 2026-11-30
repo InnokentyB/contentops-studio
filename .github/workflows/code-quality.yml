@@ -25,6 +25,11 @@ jobs:
       - name: Actionable adapter diagnostics through real MCP and HTTP boundaries (no provider)
         run: |
           docker compose -f ops/quality/compose.yaml --profile build run --rm --no-deps -e TELEGRAM_BOT_TOKEN=123:synthetic-test-only -e DATABASE_URL=postgresql://synthetic:synthetic@127.0.0.1:1/synthetic build-check sh -c 'node --test --test-concurrency=1 /opt/planner/dist/tests/*actionable_diagnostics.test.js /opt/planner/dist/tests/publication_adapter_mcp_diagnostics.test.js /opt/planner/dist/tests/publication_http_diagnostics.test.js /opt/planner/dist/tests/publication_diagnostic_result.test.js /opt/planner/dist/tests/publisher_safe_logging.test.js && node --test /workspace/tests/tdpd/publication-outcome-message.test.cjs /workspace/tests/tdpd/shared-dispatch-readiness.test.cjs'
+      - name: Audited VK remote release, sender routing and retained legacy guards (no provider)
+        run: |
+          docker compose -f ops/quality/compose.yaml --profile build run --rm --no-deps -e TELEGRAM_BOT_TOKEN=123:synthetic-test-only -e DATABASE_URL=postgresql://synthetic:synthetic@127.0.0.1:1/synthetic -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/workspace build-check node --test --test-concurrency=1 /workspace/tests/tdpd/vk-remote-owner-release.test.cjs /workspace/tests/tdpd/vk-remote-routing-isolation.test.cjs
+          docker compose -f tests/tdpd/vk-remote-release.compose.yaml run --rm checks /opt/planner/node_modules/.bin/prisma db push --schema /workspace/prisma/schema.prisma
+          docker compose -f tests/tdpd/vk-remote-release.compose.yaml run --rm checks node --test --test-concurrency=1 /workspace/tests/tdpd/vk-remote-owner-release-postgres.test.cjs
       - name: Settings cache and MCP authorization egress regressions (no provider)
         run: docker compose -f ops/quality/compose.yaml --profile build run --rm --no-deps -e TELEGRAM_BOT_TOKEN=123:synthetic-test-only -e EGRESS_DIST=/opt/planner/dist build-check node --test /workspace/tests/egress/*.test.cjs
       - name: Backup reuse and concurrency contract (synthetic archives only)
@@ -62,6 +67,7 @@ jobs:
       - name: Remove only the synthetic in-memory database stack
         if: always()
         run: |
+          docker compose -f tests/tdpd/vk-remote-release.compose.yaml down
           docker compose -f ops/publication-tests/compose.yaml down
           docker compose -f ops/egress/compose.yaml down
           docker compose -p planner-owned-lifecycle-ci -f ops/publication-tests/compose.yaml -f tests/fixtures/owned-publication-store.compose.yaml down

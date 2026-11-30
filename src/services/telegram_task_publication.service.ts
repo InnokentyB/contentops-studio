@@ -181,6 +181,16 @@ function prepareTaskPayload(task: any, allowUnsupportedDryRun = false) {
     };
 }
 
+/** Existing non-remote classification; remote delivery is selected independently below. */
+function resolveNonRemoteTaskDelivery(task: {id: number; channel?: {type?: string} | null},
+    isTelegramStory: boolean, isVkPersonalStory: boolean): string | null {
+    const delivery = isTelegramStory
+            ? task.id === TASK1100_STORY.id ? 'mtproto_personal_story_sequence' : 'mtproto_personal_story'
+            : isVkPersonalStory ? 'vk_api_personal_story'
+            : task.channel?.type === 'telegram' ? 'mtproto' : task.channel?.type === 'vk' ? 'vk_api' : null;
+    return delivery;
+}
+
 export class TelegramTaskPublicationService {
     constructor(private readonly dependencies: Dependencies) {}
 
@@ -254,11 +264,8 @@ export class TelegramTaskPublicationService {
         const isVkPersonalStory = isVkPersonalStoryTask(task);
         const isStory = isTelegramStory || isVkPersonalStory;
         const remoteVkReady = !isVkPersonalStory && isVkRemoteDeliveryReady(args.projectId, task.channel?.config);
-        const delivery = isTelegramStory
-            ? task.id === TASK1100_STORY.id ? 'mtproto_personal_story_sequence' : 'mtproto_personal_story'
-            : isVkPersonalStory ? 'vk_api_personal_story'
-            : task.channel?.type === 'telegram' ? 'mtproto'
-            : task.channel?.type === 'vk' ? (remoteVkReady ? 'vk_remote_adapter' : 'vk_api') : null;
+        const delivery = remoteVkReady && task.channel?.type === 'vk'
+            ? 'vk_remote_adapter' : resolveNonRemoteTaskDelivery(task, isTelegramStory, isVkPersonalStory);
         if (task.publication_fact?.outcome === 'published'
             && (task.publication_fact.public_url || task.publication_fact.provider_object_id)) {
             return {
@@ -380,6 +387,14 @@ export class TelegramTaskPublicationService {
 
         let providerResult: any;
         try {
+            if (prepared.channelType === 'vk' && remoteVkReady && !prepared.isVkPersonalStory) {
+                providerResult = await publisher.publishVkTask({
+                    projectId: args.projectId, taskId: task.id, channel: task.channel,
+                    text: payload.text, imageUrl: payload.imageUrl || undefined,
+                    videoUrl: payload.videoUrl || undefined, placement: payload.placement,
+                    idempotencyKey: idempotencyKey!
+                });
+            } else {
             providerResult = prepared.storyFrames
                 ? await (publisher.publishTelegramPersonalStorySequenceMtproto
                     ? publisher.publishTelegramPersonalStorySequenceMtproto({
@@ -405,12 +420,9 @@ export class TelegramTaskPublicationService {
                 })
                 : await publisher.publishVkTask({
                     projectId: args.projectId, taskId: task.id, channel: task.channel,
-                    text: payload.text,
-                    imageUrl: payload.imageUrl || undefined,
-                    videoUrl: payload.videoUrl || undefined,
-                    placement: payload.placement,
-                    idempotencyKey: idempotencyKey!
+                    text: payload.text, imageUrl: payload.imageUrl || undefined, idempotencyKey: idempotencyKey!
                 });
+            }
         } catch (error: any) {
             await this.markUncertain(db, task, prepared.channelType, delivery, idempotencyKey, error?.message || error);
             const code = prepared.channelType === 'telegram' ? 'TELEGRAM_PUBLICATION_UNCERTAIN' : 'VK_PUBLICATION_UNCERTAIN';
