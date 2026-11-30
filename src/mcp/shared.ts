@@ -1,3 +1,4 @@
+import {registerVkRemoteReleaseTools} from './tools/vk_remote_release_tools';
 import { projectSettingsReader } from '../services/project_settings_reader';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
@@ -74,6 +75,7 @@ export function createPlannerMcpServer(options: { profile?: McpCapabilityProfile
 
     registerPlannerTools(server,options.principal);
     registerPublicationPreviewTools(server, options.principal);
+    registerVkRemoteReleaseTools(server, options.principal);
     registerLinkedInApiTools(server, options.principal);
     return filterMcpServerTools(server, profile);
 }
