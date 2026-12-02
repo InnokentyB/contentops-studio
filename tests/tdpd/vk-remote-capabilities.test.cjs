@@ -18,3 +18,18 @@ test('Capability failures identify repair boundary without leaking response, URL
  await assert.rejects(fetchVkRemoteCapabilities(config,async()=>Response.json({...report,projectId:72})),error=>error.reason==='SCOPE_MISMATCH');
  await assert.rejects(fetchVkRemoteCapabilities(config,async()=>Response.json({...report,secret:'CANARY_SECRET'})),error=>error.reason==='INVALID_REPORT');
 });
+test('Publisher tool returns only closed diagnostics and never raw failure details',async()=>{
+ const capabilities=require('../../src/services/vk_remote_capabilities.ts');
+ const {registerVkRemoteCapabilitiesTools}=require('../../src/mcp/tools/vk_remote_capabilities_tools.ts');
+ const original=capabilities.getVkRemoteCapabilities;let execute;
+ registerVkRemoteCapabilitiesTools({registerTool(name,options,handler){assert.equal(name,'ba_get_vk_remote_capabilities');assert.equal(options.annotations.readOnlyHint,true);execute=handler;}},null);
+ try{
+  for(const failure of [new capabilities.VkCapabilityFailure('HTTP_STATUS',404),new Error('CANARY_SECRET https://secret.invalid')]){
+   capabilities.getVkRemoteCapabilities=async()=>{throw failure;};
+   const result=await execute({projectId:71,channelId:82});
+   const serialized=JSON.stringify(result);assert.equal(result.isError,true);assert.ok(!serialized.includes('CANARY'));assert.ok(!serialized.includes('secret.invalid'));
+   const body=JSON.parse(result.content[0].text);assert.equal(body.publicationReady,false);assert.equal(body.nativeReadiness,'NOT_CHECKED');assert.match(body.action,/Do not send/);
+   assert.deepEqual(body.diagnostic,failure instanceof capabilities.VkCapabilityFailure?{reason:'HTTP_STATUS',httpStatus:404}:{reason:'CONFIGURATION_OR_AUTHORIZATION'});
+  }
+ }finally{capabilities.getVkRemoteCapabilities=original;}
+});
