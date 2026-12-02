@@ -1,0 +1,11 @@
+# Existing executor amendment — review artifact only
+
+This patch does not execute or deploy itself and is not imported by Planner. It amends the existing independent VK executor; no second transport, consumer, profile or service is created. Baseline snapshot da7c3ab8 preserves the existing verified source and earlier working changes. Amendment b6a1a7f367572a7220c76757f987e62cbfc3863e removes --no-sandbox, enables chromiumSandbox:true, bounds MP4 streaming to50MiB with cancellation, limits downloads to an exact configured R2 public object host without redirects, and exposes authenticated non-browser code capability metadata.
+
+Apply only after verifying the actual deployed source against the preserved baseline and reviewing any intervening changes. The patch is not evidence that the remote service has this source or that its kernel supports sandboxed Chromium. Preserve its journal/profile/attempt history, arrange a no-active-operation cutover and retain the prior immutable image. Do not retry started or uncertain publications during rollout or rollback.
+
+RPD_MEDIA_ALLOWED_HOSTS must name the existing Planner R2 public hostname (pub-<32hex>.r2.dev); empty/invalid configuration holds Clip downloads. No credential is stored in this artifact. Current native login/Clip permissions are not established by code metadata. Check them only through an allowed documented Planner-to-registered-adapter path, never direct VK/HTTP/browser fallback.
+
+Offline verification:40existing/new delivery journal, fault, runtime, bounded-download, capability-auth and sandbox-option tests passed in Docker without provider/browser access; separate provider TypeScript compile and unchanged historical baseline quality gate passed. No provider deployment or live video UAT performed. Actual chat attachment ingestion still requires the MCP client to expose video bytes or a supported attachment bridge; this patch does not grant universal attachment access.
+
+The review artifact uses zero-context unified diff to avoid whitespace-only context records. After independently verifying the exact baseline, check it with `git apply --unidiff-zero --check` before applying; do not fuzz it onto an unknown deployed source.
