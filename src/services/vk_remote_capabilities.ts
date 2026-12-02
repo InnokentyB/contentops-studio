@@ -5,20 +5,35 @@ const schema=z.object({protocol:z.literal('planner-delivery-capabilities/1'),pro
     accountId:z.string(),installationId:z.string(),buildSha256:z.string().regex(/^[a-f0-9]{64}$/),evidenceBasis:z.literal('self_reported_code'),
     formats:z.array(z.enum(['feed_image','clip_mp4'])).max(2),maxVideoBytes:z.number().int().positive().max(52428800),chromiumSandbox:z.boolean(),
     mediaOriginsConfigured:z.boolean(),nativeSession:z.literal('NOT_CHECKED'),nativeClipPermission:z.literal('NOT_CHECKED'),publicationAuthorized:z.literal(false)}).strict();
+export type VkCapabilityFailureReason = 'ENDPOINT_UNSUPPORTED' | 'HTTP_STATUS' | 'EMPTY_RESPONSE' | 'RESPONSE_TOO_LARGE' | 'INVALID_JSON' | 'INVALID_REPORT' | 'SCOPE_MISMATCH' | 'TIMEOUT' | 'NETWORK_ERROR';
+/** Closed, secret-free diagnostics: never retain the original error, response body or URL. */
+export class VkCapabilityFailure extends Error {
+    constructor(readonly reason:VkCapabilityFailureReason,readonly httpStatus?:number){
+        super('[VK_REMOTE_CAPABILITIES_UNVERIFIED]');this.name='VkCapabilityFailure';
+    }
+}
 /** Read code capabilities from the registered service only; no session/login/rights observation is performed. */
 export async function fetchVkRemoteCapabilities(config:VkRemoteDeliveryConfig,fetchImpl:typeof fetch=fetch):Promise<z.infer<typeof schema>>{
     const endpoint=new URL(config.endpoint);endpoint.pathname=endpoint.pathname.replace(/\/deliver\/?$/,'/capabilities');endpoint.search='';endpoint.hash='';
-    if(endpoint.pathname===new URL(config.endpoint).pathname)throw Error('[VK_REMOTE_CAPABILITIES_ENDPOINT_UNSUPPORTED]');
+    if(endpoint.pathname===new URL(config.endpoint).pathname)throw new VkCapabilityFailure('ENDPOINT_UNSUPPORTED');
     try{
         const response=await fetchImpl(endpoint,{method:'GET',headers:{authorization:`Bearer ${config.bearerToken}`},redirect:'error',signal:AbortSignal.timeout(5000)});
-        if(!response.body)throw Error('CAPABILITIES_UNAVAILABLE');
+        if(!response.ok){await response.body?.cancel();throw new VkCapabilityFailure('HTTP_STATUS',response.status);}
+        if(!response.body)throw new VkCapabilityFailure('EMPTY_RESPONSE');
         const reader=response.body.getReader(),parts:Uint8Array[]=[];let size=0;
-        try{if(!response.ok)throw Error('CAPABILITIES_UNAVAILABLE');while(true){const part=await reader.read();if(part.done)break;size+=part.value.byteLength;if(size>16384)throw Error('CAPABILITIES_SIZE');parts.push(part.value);}}
+        try{while(true){const part=await reader.read();if(part.done)break;size+=part.value.byteLength;if(size>16384)throw new VkCapabilityFailure('RESPONSE_TOO_LARGE');parts.push(part.value);}}
         finally{try{await reader.cancel();}finally{reader.releaseLock();}}
-        const result=schema.parse(JSON.parse(Buffer.concat(parts).toString('utf8')));
-        if(result.projectId!==config.projectId||result.accountId!==config.accountId||result.installationId!==config.installationId)throw Error('CAPABILITIES_SCOPE');
+        let parsed:unknown;
+        try{parsed=JSON.parse(Buffer.concat(parts).toString('utf8'));}catch{throw new VkCapabilityFailure('INVALID_JSON');}
+        const checked=schema.safeParse(parsed);
+        if(!checked.success)throw new VkCapabilityFailure('INVALID_REPORT');
+        const result=checked.data;
+        if(result.projectId!==config.projectId||result.accountId!==config.accountId||result.installationId!==config.installationId)throw new VkCapabilityFailure('SCOPE_MISMATCH');
         return result;
-    }catch{throw Error('[VK_REMOTE_CAPABILITIES_UNVERIFIED]');}
+    }catch(error){
+        if(error instanceof VkCapabilityFailure)throw error;
+        throw new VkCapabilityFailure(error instanceof Error&&(error.name==='TimeoutError'||error.name==='AbortError')?'TIMEOUT':'NETWORK_ERROR');
+    }
 }
 /** Authenticated tenant-owned channel resolution, with no caller URL or credential input. */
 export async function getVkRemoteCapabilities(projectId:number,channelId:number,principal:Readonly<RemotePrincipal>|null|undefined):Promise<Record<string,unknown>>{
