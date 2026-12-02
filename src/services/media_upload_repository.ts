@@ -3,7 +3,7 @@ import type {Prisma} from '@prisma/client';
 import type {RemotePrincipal} from '../mcp/remote-auth';
 import {MEDIA_SOURCE_DECISIONS,MEDIA_CLIP_PLACEMENT,MEDIA_CHANNEL_TYPE,mediaDigest,mediaUploadRow,mediaUploadSnapshot,type MediaUploadRow} from './media_upload_contract';
 import {lockOwnedPublicationTask} from './publication_owned_guard';
-import {assertOwnedPublicationMutable} from './publication_owned_guard';
+import {assertOwnedPublicationMutable,hasLegacyPublicationUncertainty} from './publication_owned_guard';
 
 /** Derive current owner from authentication; lock the membership to serialize quotas/revocation. */
 export async function mediaUploadOwner(tx:Prisma.TransactionClient,projectId:number,principal:Readonly<RemotePrincipal>|null|undefined):Promise<number>{
@@ -35,6 +35,7 @@ export async function currentMediaSnapshot(tx:Prisma.TransactionClient,projectId
     if(!task||!decision||!task.channel?.is_active||task.channel.type!=='vk'||task.channel.project_id!==projectId
         ||!task.draft_text?.trim()||task.draft_text.length>4000||task.visual_decision_version!==decision.decision_version
         ||task.text_state!=='accepted'||task.accepted_revision!==task.content_revision||task.visual_placement!=='clip'
+        ||['publishing','published','failed'].includes(task.status)||hasLegacyPublicationUncertainty(task)
         ||task.publication_mode!=='approval_required'||task.published_link||task.publication_fact
         ||decision.source_content_revision!==task.accepted_revision||decision.placement!==MEDIA_CLIP_PLACEMENT||decision.channel!==MEDIA_CHANNEL_TYPE
         ||!MEDIA_SOURCE_DECISIONS.some(value=>value===decision.decision))throw Error('[MEDIA_UPLOAD_SOURCE_REQUEST_REQUIRED]');

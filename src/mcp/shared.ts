@@ -1,3 +1,4 @@
+import {registerOwnerVideoConsentTools} from './tools/owner_video_consent_tools';
 import {registerVkRemoteCapabilitiesTools} from './tools/vk_remote_capabilities_tools';
 import {registerMediaUploadTools} from './tools/media_upload_tools';
 import {registerVkRemoteReleaseTools} from './tools/vk_remote_release_tools';
@@ -79,6 +80,7 @@ export function createPlannerMcpServer(options: { profile?: McpCapabilityProfile
     registerPublicationPreviewTools(server, options.principal);
     registerVkRemoteReleaseTools(server, options.principal);
     registerMediaUploadTools(server, options.principal);
+    registerOwnerVideoConsentTools(server, options.principal);
     registerVkRemoteCapabilitiesTools(server, options.principal);
     registerLinkedInApiTools(server, options.principal);
     return filterMcpServerTools(server, profile);

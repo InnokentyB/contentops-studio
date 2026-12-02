@@ -61,3 +61,71 @@ test('MUPG06 interrupted storage frees only its processing lease and allows safe
  await assert.rejects(f.service.complete(scope,f.principal),/storage interruption/);assert.equal((await f.service.status(scope,f.principal)).state,'open');
  await f.service.complete(scope,f.principal);assert.equal(f.attached,1);
 });
+async function ownerConsent(f,scope){
+ const assets=await db.imageAsset.findMany({where:{content_item_id:f.item.id}}),asset=assets[0];
+ const{approveOwnerVideo}=require('../../src/services/owner_video_consent.service.ts');
+ const deps={transaction:fn=>db.$transaction(fn,{isolationLevel:'Serializable',timeout:15000}),manifest:async()=>`sha256:${'a'.repeat(64)}`,review:async(tx,args)=>require('../../src/services/image_asset.service.ts').default.reviewImageAsset(args,tx)};
+ const args={projectId:f.project.id,taskId:f.item.id,assetId:asset.id,expectedUploadId:scope.uploadId,expectedAssetVersion:asset.asset_version,
+ expectedChannelId:f.item.channel_id,expectedAcceptedRevision:2,expectedDecisionId:f.art.id,expectedDecisionVersion:3,expectedBodySha256:mediaDigest('Accepted caption'),
+ expectedAssetSha256:mediaDigest(f.bytes),expectedFileUrlSha256:mediaDigest(asset.file_url),expectedManifestChecksum:`sha256:${'a'.repeat(64)}`,
+ ownerConfirmation:'approve_exact_video_and_caption',approvalReference:'Fixture human explicitly approved this exact video and caption',idempotencyKey:'fixture-owner-review'};
+ return{args,deps,approve:(input=args,principal=f.principal)=>approveOwnerVideo(input,principal,deps)};
+}
+test('MUPG07 exact human-owner video consent selects the candidate, audits once and never releases or sends',async t=>{
+ const f=await fixture(t),scope=await f.upload();await f.service.complete(scope,f.principal);const c=await ownerConsent(f,scope);
+ const result=await c.approve();assert.equal(result.approved,true);assert.equal(result.released,false);assert.equal(result.published,false);assert.equal((await c.approve()).replayed,true);
+ const task=await db.contentItem.findUnique({where:{id:f.item.id},include:{publication_fact:true}});assert.equal(task.visual_state,'APPROVED');assert.equal(task.status,'ready_for_execution');assert.equal(task.selected_asset_id,c.args.assetId);assert.equal(task.publication_mode,'approval_required');assert.equal(task.publication_fact,null);
+ assert.equal(await db.workflowEvent.count({where:{project_id:f.project.id,command:'ba_approve_owner_video'}}),1);
+ assert.equal(await db.workItem.count({where:{project_id:f.project.id,kind:'visual_review',state:'completed'}}),1);
+ await assert.rejects(c.approve({...c.args,approvalReference:'A different statement cannot reuse this same review key'}),/IDEMPOTENCY_CONFLICT/);
+});
+test('MUPG08 owner consent rejects changed binding/manifest/identity and cannot take an existing Art claim',async t=>{
+ const f=await fixture(t),scope=await f.upload();await f.service.complete(scope,f.principal);const c=await ownerConsent(f,scope);
+ for(const field of ['expectedBodySha256','expectedAssetSha256','expectedFileUrlSha256'])await assert.rejects(c.approve({...c.args,[field]:'b'.repeat(64)}),/PACKAGE_CHANGED/);
+ await assert.rejects(c.approve({...c.args,expectedManifestChecksum:`sha256:${'b'.repeat(64)}`}),/PACKAGE_CHANGED/);
+ for(const principal of [null,{...f.principal,profile:'art_director'},{...f.principal,actorId:'user:999'}])await assert.rejects(c.approve(c.args,principal),/OWNER_REQUIRED/);
+ const work=await db.workItem.findFirst({where:{project_id:f.project.id,kind:'visual_review'}});await db.workItem.update({where:{id:work.id},data:{state:'claimed',lease_actor_id:'other-reviewer',lease_token:'existing-lease',lease_expires_at:new Date(Date.now()+300000)}});
+ await assert.rejects(c.approve(),/REVIEW_BUSY/);const preserved=await db.workItem.findUnique({where:{id:work.id}});assert.equal(preserved.lease_token,'existing-lease');assert.equal(preserved.lease_actor_id,'other-reviewer');assert.equal(await db.workflowEvent.count({where:{project_id:f.project.id}}),0);
+ const asset=await db.imageAsset.findUnique({where:{id:c.args.assetId}});assert.equal(asset.status,'candidate');
+});
+test('MUPG09 concurrent owner consent commits at most one exact review and cannot approve a replacement file',async t=>{
+ const f=await fixture(t),scope=await f.upload();await f.service.complete(scope,f.principal);const c=await ownerConsent(f,scope);
+ const out=await Promise.allSettled([c.approve(),c.approve()]);assert.ok(out.some(result=>result.status==='fulfilled'));assert.equal(await db.workflowEvent.count({where:{project_id:f.project.id,command:'ba_approve_owner_video'}}),1);
+ await db.imageAsset.update({where:{id:c.args.assetId},data:{file_url:'https://assets.example.invalid/changed.mp4'}});await assert.rejects(c.approve(),/PACKAGE_CHANGED/);
+});
+test('MUPG10 actual MCP requires explicit owner confirmation and rejects actor injection before canonical review',async t=>{
+ const f=await fixture(t),scope=await f.upload();await f.service.complete(scope,f.principal);const c=await ownerConsent(f,scope);
+ const{McpServer}=require('@modelcontextprotocol/sdk/server/mcp.js'),{Client}=require('@modelcontextprotocol/sdk/client/index.js'),{InMemoryTransport}=require('@modelcontextprotocol/sdk/inMemory.js');
+ const{registerOwnerVideoConsentTools}=require('../../src/mcp/tools/owner_video_consent_tools.ts'),{approveOwnerVideo}=require('../../src/services/owner_video_consent.service.ts');
+ const server=new McpServer({name:'owner-video-fixture',version:'1'}),client=new Client({name:'owner',version:'1'}),[a,b]=InMemoryTransport.createLinkedPair();
+ registerOwnerVideoConsentTools(server,f.principal,(raw,p)=>approveOwnerVideo(raw,p,c.deps));
+ try{await server.connect(a);await client.connect(b);const missing={...c.args};delete missing.ownerConfirmation;
+ for(const args of [missing,{...c.args,actorId:'user:999'}]){const result=await client.callTool({name:'ba_approve_owner_video',arguments:args});assert.equal(result.isError,true);}
+ assert.equal((await db.imageAsset.findUnique({where:{id:c.args.assetId}})).status,'candidate');
+ const approved=await client.callTool({name:'ba_approve_owner_video',arguments:c.args});assert.ok(!approved.isError);assert.equal(approved.structuredContent.approved,true);assert.equal(approved.structuredContent.published,false);
+ }finally{await client.close();await server.close();}
+});
+test('MUPG11 failed canonical review rolls back consent and claim, and never leaves an approved asset',async t=>{
+ const f=await fixture(t),scope=await f.upload();await f.service.complete(scope,f.principal);const c=await ownerConsent(f,scope);c.deps.review=async()=>{throw Error('synthetic review failure');};
+ await assert.rejects(c.approve(),/review failure/);assert.equal((await db.imageAsset.findUnique({where:{id:c.args.assetId}})).status,'candidate');
+ assert.equal(await db.workflowEvent.count({where:{project_id:f.project.id}}),0);assert.equal((await db.workItem.findFirst({where:{project_id:f.project.id,kind:'visual_review'}})).state,'available');
+});
+test('MUPG12 original uncertain publication marker blocks owner video consent without review changes',async t=>{
+ const f=await fixture(t),scope=await f.upload();await f.service.complete(scope,f.principal);const c=await ownerConsent(f,scope);
+ await db.contentItem.update({where:{id:f.item.id},data:{quality_report:{publication_task_delivery:{state:'provider_call_started'}}}});
+ await assert.rejects(c.approve(),/SOURCE_REQUEST_REQUIRED/);assert.equal((await db.imageAsset.findUnique({where:{id:c.args.assetId}})).status,'candidate');assert.equal(await db.workflowEvent.count({where:{project_id:f.project.id}}),0);
+});
+test('MUPG13 owner consent flows into the existing generic Clip release without a special business path',async t=>{
+ const f=await fixture(t),date=new Date('2026-11-01T12:00:00Z');await db.contentItem.update({where:{id:f.item.id},data:{schedule_at:date,publish_at:date}});
+ const scope=await f.upload();await f.service.complete(scope,f.principal);const c=await ownerConsent(f,scope);await c.approve();
+ const{releaseVkRemoteTask,assertVkRemoteRelease}=require('../../src/services/vk_remote_owner_release.service.ts');
+ const release={projectId:f.project.id,taskId:f.item.id,expectedChannelId:f.item.channel_id,expectedAcceptedRevision:2,
+ expectedBodySha256:c.args.expectedBodySha256,expectedSelectedAssetId:c.args.assetId,expectedAssetSha256:c.args.expectedAssetSha256,
+ expectedDecisionId:f.art.id,expectedDecisionVersion:3,expectedScheduleAt:date.toISOString(),expectedPublishAt:date.toISOString(),expectedManifestChecksum:c.args.expectedManifestChecksum,
+ approvalReference:'Fixture owner separately authorized sending this exact Clip',idempotencyKey:'fixture-clip-release'};
+ const deps={transaction:fn=>db.$transaction(fn,{isolationLevel:'Serializable',timeout:15000}),manifest:c.deps.manifest,
+ config:()=>({projectId:f.project.id,accountId:'-7654321',installationId:'fixture-installation',endpoint:'https://adapter.example.invalid/deliver',bearerToken:'NO_REAL_TOKEN'})};
+ const proof=await releaseVkRemoteTask(release,f.principal,deps);assert.equal(proof.placement,'clip');
+ const task=await db.contentItem.findUnique({where:{id:f.item.id},include:{channel:true,selected_asset:true,publication_fact:true}});
+ await db.$transaction(tx=>assertVkRemoteRelease(tx,task,f.project.id,deps),{isolationLevel:'Serializable'});assert.equal(task.publication_mode,'owner_released');assert.equal(task.publication_fact,null);assert.equal(providerCalls,0);
+});

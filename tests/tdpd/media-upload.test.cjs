@@ -31,3 +31,9 @@ test('MU04 bounded managed upload passes cancellation to R2 and cannot use local
  const control=new AbortController();await storage.uploadFileFromBuffer(Buffer.from('fixture'),'video/mp4','fixture.mp4',control.signal);assert.equal(signal,control.signal);
  await assert.rejects(new StorageService({env:{NODE_ENV:'test'}}).uploadFileFromBuffer(Buffer.from('fixture'),'video/mp4','fixture.mp4',control.signal),/BOUNDED_INGEST_REQUIRES_R2/);
 });
+test('MU05 current owner can explicitly approve a bound uploaded video through Publisher, without broad Art privileges',()=>{
+ assert.equal(isToolAllowedForProfile('publisher','ba_approve_owner_video'),true);
+ assert.equal(isToolAllowedForProfile('owner','ba_approve_owner_video'),true);
+ for(const role of ['writer','editor','planner','art_director','growth_analyst'])assert.equal(isToolAllowedForProfile(role,'ba_approve_owner_video'),false);
+ assert.equal(isToolAllowedForProfile('publisher','ba_review_image_asset'),false);
+});
