@@ -212,6 +212,10 @@ export async function deliverVkViaRemoteAdapter(
         const code = typeof body?.code === 'string' ? body.code : 'blocked';
         throw new Error(`[VK_REMOTE_DELIVERY_BLOCKED] Remote VK adapter blocked delivery (${code})`);
     }
+    if (body?.state === 'failed_before_submit') {
+        const reason = typeof body?.reason === 'string' && /^[A-Z0-9_]{1,40}$/.test(body.reason) ? body.reason : 'RPD_PRE_SUBMIT_FAILED';
+        throw new Error(`[VK_REMOTE_DELIVERY_FAILED_BEFORE_SUBMIT:${reason}] Remote VK adapter failed before provider mutation`);
+    }
     if (!response.ok || body?.state !== 'custody_acknowledged') {
         const state = typeof body?.state === 'string' ? body.state : `http_${response.status}`;
         const code = typeof body?.code === 'string' ? `:${body.code}` : '';

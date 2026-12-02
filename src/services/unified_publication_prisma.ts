@@ -1,0 +1,118 @@
+import prisma from '../db';
+import { isVkRemoteDeliveryReady, deliverVkViaRemoteAdapter } from './vk_remote_delivery.client';
+import { publishDirect } from './mcp_publication/direct_publish';
+import { UNIFIED_APPROVE_COMMAND } from './unified_publication_contract';
+import type { UnifiedDispatchOutcome, UnifiedPublicationDeps, UnifiedTaskRecord } from './unified_publication.service';
+import type { Prisma } from '@prisma/client';
+
+function createDeps(client: Prisma.TransactionClient | typeof prisma): UnifiedPublicationDeps {
+    return {
+        transaction<T>(work: (tx: UnifiedPublicationDeps) => Promise<T>): Promise<T> {
+            return prisma.$transaction((tx) => work(createDeps(tx)), { isolationLevel: 'Serializable', maxWait: 5000, timeout: 15000 });
+        },
+        async getMember(projectId, userId) {
+            const m = await client.projectMember.findUnique({
+                where: { project_id_user_id: { project_id: projectId, user_id: userId } },
+                select: { role: true, user: { select: { is_demo: true } } },
+            });
+            return m ? { role: m.role, isDemo: m.user.is_demo } : null;
+        },
+        async getTask(projectId, taskId): Promise<UnifiedTaskRecord | null> {
+            const row = await client.contentItem.findFirst({
+                where: { id: taskId, project_id: projectId },
+                include: { channel: true, selected_asset: true, publication_fact: true },
+            });
+            return row as UnifiedTaskRecord | null;
+        },
+        async isAdapterReady(projectId, task) {
+            if (!task.channel || !task.channel.is_active) return false;
+            if (task.channel.type === 'vk') {
+                return isVkRemoteDeliveryReady(projectId, task.channel.config as Record<string, unknown> | null | undefined);
+            }
+            return true;
+        },
+        async findApprovalEvent(projectId, taskId, idempotencyKey) {
+            return client.workflowEvent.findFirst({
+                where: {
+                    project_id: projectId,
+                    content_item_id: taskId,
+                    command: UNIFIED_APPROVE_COMMAND,
+                    ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
+                },
+                orderBy: { id: 'desc' },
+                select: { idempotency_key: true, after_state: true },
+            });
+        },
+        async setOwnerReleased(projectId, taskId) {
+            const updated = await client.contentItem.updateMany({
+                where: { id: taskId, project_id: projectId },
+                data: { publication_mode: 'owner_released' },
+            });
+            return updated.count;
+        },
+        async recordEvent(event) {
+            await client.workflowEvent.create({
+                data: {
+                    project_id: event.project_id,
+                    content_item_id: event.content_item_id,
+                    actor_id: event.actor_id,
+                    command: event.command,
+                    idempotency_key: event.idempotency_key,
+                    after_state: event.after_state as Prisma.InputJsonValue,
+                },
+            });
+        },
+        async listAttempts(projectId, taskId) {
+            const rows = await client.deliveryAttempt.findMany({
+                where: { project_id: projectId, content_item_id: taskId },
+                orderBy: { id: 'asc' },
+                select: { id: true, project_id: true, content_item_id: true, status: true },
+            });
+            return rows;
+        },
+        async dispatch(task, idempotencyKey): Promise<UnifiedDispatchOutcome> {
+            if (!task.channel) throw Error('[CHANNEL_INACTIVE]');
+            if (task.channel.type === 'vk') {
+                try {
+                    const res = await deliverVkViaRemoteAdapter({
+                        projectId: task.project_id,
+                        taskId: task.id,
+                        channel: { id: task.channel.id, config: (task.channel.config ?? {}) as Record<string, unknown> },
+                        text: task.draft_text ?? '',
+                        imageUrl: task.visual_placement !== 'clip' ? task.selected_asset?.file_url : undefined,
+                        videoUrl: task.visual_placement === 'clip' ? task.selected_asset?.file_url : undefined,
+                        placement: task.visual_placement === 'clip' ? 'clip' : 'feed',
+                        idempotencyKey,
+                    });
+                    return { outcome: 'published', permalink: res.publishedLink };
+                } catch (err: unknown) {
+                    const msg = err instanceof Error ? err.message : '';
+                    const pre = /^\[VK_REMOTE_DELIVERY_FAILED_BEFORE_SUBMIT:([A-Z0-9_]+)\]/.exec(msg);
+                    if (pre) return { outcome: 'failed_before_submit', reason: pre[1], retryAllowed: true };
+                    return { outcome: 'uncertain_after_submit', reason: 'VK_PUBLICATION_UNCERTAIN', retryAllowed: false };
+                }
+            }
+            const direct = await publishDirect({
+                projectId: task.project_id,
+                channelId: task.channel.id,
+                text: task.draft_text ?? '',
+                imageUrl: task.selected_asset?.file_url,
+            });
+            const permalink = typeof direct === 'object' && direct && 'published_link' in direct && typeof direct.published_link === 'string'
+                ? direct.published_link
+                : null;
+            return { outcome: permalink ? 'published' : 'uncertain_after_submit', permalink };
+        },
+        async recordManualReconciliation(projectId, taskId, permalink) {
+            await client.contentItem.updateMany({
+                where: { id: taskId, project_id: projectId },
+                data: { published_link: permalink, status: 'published' },
+            });
+            return { id: taskId, permalink };
+        },
+    };
+}
+
+export function productionUnifiedPublicationDeps(): UnifiedPublicationDeps {
+    return createDeps(prisma);
+}
