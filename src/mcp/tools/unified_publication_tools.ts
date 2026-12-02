@@ -21,9 +21,9 @@ function safeCode(error: unknown): string {
     return match ? match[1] : 'UNIFIED_PUBLICATION_ERROR';
 }
 
-function wrap(work: () => Promise<Record<string, unknown>>) {
+function wrap(work: () => Promise<object>) {
     return work().then(
-        (res) => asToolResult(res),
+        (res) => asToolResult({ ...res }),
         (err: unknown) => ({ ...asToolResult({ error: safeCode(err) }), isError: true })
     );
 }
