@@ -1,0 +1,77 @@
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
+
+const positiveId = z.number().int().positive().safe();
+const sha256Hex = z.string().regex(/^[a-f0-9]{64}$/);
+const safeHttpsUrl = z.string().url().refine((raw) => {
+    try {
+        const u = new URL(raw);
+        return u.protocol === 'https:' && !u.username && !u.password;
+    } catch {
+        return false;
+    }
+}, 'HTTPS URL required');
+
+export const UNIFIED_APPROVE_COMMAND = 'ba_approve_publication';
+export const UNIFIED_PUBLICATION_TOOLS = [
+    'ba_prepare_publication',
+    'ba_approve_publication',
+    'ba_publish_publication',
+    'ba_reconcile_publication',
+] as const;
+
+export const preparePublicationInput = z.object({
+    projectId: positiveId,
+    taskId: positiveId,
+}).strict();
+
+export const approvePublicationInput = z.object({
+    projectId: positiveId,
+    taskId: positiveId,
+    packageHash: sha256Hex,
+    publishNow: z.boolean().optional(),
+    idempotencyKey: z.string().trim().min(1).max(200),
+}).strict();
+
+export const publishPublicationInput = z.object({
+    projectId: positiveId,
+    taskId: positiveId,
+    packageHash: sha256Hex,
+    idempotencyKey: z.string().trim().min(1).max(200),
+}).strict();
+
+export const reconcilePublicationInput = z.object({
+    projectId: positiveId,
+    taskId: positiveId,
+    attemptId: positiveId.optional(),
+    confirmedPermalink: safeHttpsUrl.optional(),
+}).strict();
+
+export interface PublicationPackageIdentity {
+    projectId: number;
+    taskId: number;
+    channelId: number;
+    placement: string;
+    text: string;
+    mediaSha256: string | null;
+}
+
+/** Deterministic content-only digest; independent of workspace manifest or schedule drift. */
+export function computePublicationPackageHash(input: PublicationPackageIdentity): string {
+    const canonical = JSON.stringify({
+        channelId: input.channelId,
+        mediaSha256: input.mediaSha256 ?? null,
+        placement: input.placement.trim().toLowerCase(),
+        projectId: input.projectId,
+        taskId: input.taskId,
+        text: input.text.trim(),
+    });
+    return createHash('sha256').update(canonical, 'utf8').digest('hex');
+}
+
+export function extractAssetSha256(provenance: unknown): string | null {
+    const parsed = z.object({
+        planner_storage: z.object({ sha256: sha256Hex }).optional(),
+    }).safeParse(provenance);
+    return parsed.success ? (parsed.data.planner_storage?.sha256 ?? null) : null;
+}
