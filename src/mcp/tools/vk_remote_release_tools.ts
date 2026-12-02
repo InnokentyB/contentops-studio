@@ -8,7 +8,7 @@ import {INTERNAL_MUTATION_ANNOTATIONS,asToolResult} from './common';
 export function registerVkRemoteReleaseTools(server:McpServer,principal?:Readonly<RemotePrincipal>|null,
     release:typeof releaseVkRemoteTaskWithPrisma=releaseVkRemoteTaskWithPrisma):void{
     server.registerTool(VK_REMOTE_RELEASE_COMMAND,{
-        description:'Authorize one exact accepted VK feed image package for the existing registered remote adapter. Records an audited owner release only; never sends, enqueues browser work, verifies VK login, or changes provider restrictions. Requires authenticated current non-demo project owner and exact revision/asset/decision/schedule/manifest bindings.',
+        description:'Authorize one exact accepted VK feed image or MP4 Clip package for the existing registered remote adapter. Records an audited owner release only; never sends, enqueues browser work, verifies VK login, or changes provider restrictions. Requires authenticated current non-demo project owner and exact revision/asset/decision/schedule/manifest bindings.',
         annotations:INTERNAL_MUTATION_ANNOTATIONS,inputSchema:vkRemoteReleaseInput
     },async args=>{try{return asToolResult(await release(args,principal));}catch(error:unknown){return vkRemoteReleaseDiagnostic(error);}});
 }

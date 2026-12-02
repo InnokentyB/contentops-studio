@@ -405,11 +405,12 @@ export class ArtDirectionService {
         };
     }
 
-    async attachVisualSource(params: { projectId: number; actorId: string; contentItemId: number; fileUrl?: string; fileDataBase64?: string; fileName?: string; mimeType?: string; provenance: Record<string, unknown>; altText?: string; decisionId?:number; reassessmentGeneration?:string }) {
-        await requireProjectActorAccess(params.projectId, params.actorId);
-        await assertOwnedPublicationMutable(prisma, { projectId: params.projectId, taskId: params.contentItemId });
+    async attachVisualSource(params: { projectId: number; actorId: string; contentItemId: number; fileUrl?: string; fileDataBase64?: string; fileName?: string; mimeType?: string; provenance: Record<string, unknown>; altText?: string; decisionId?:number; reassessmentGeneration?:string }, internalTx?: Prisma.TransactionClient) {
+        const db=internalTx||prisma;
+        await requireProjectActorAccess(params.projectId, params.actorId, db);
+        await assertOwnedPublicationMutable(db, { projectId: params.projectId, taskId: params.contentItemId });
         if (!Object.keys(params.provenance || {}).length) throw new Error('[PROVENANCE_REQUIRED] Visual source provenance is required');
-        const sourceTarget = await prisma.contentItem.findFirst({
+        const sourceTarget = await db.contentItem.findFirst({
             where: { id: params.contentItemId, project_id: params.projectId },
             include: { art_direction_decisions: { where: { status: 'active' }, orderBy: { decision_version: 'desc' }, take: 1 } }
         });
@@ -420,7 +421,7 @@ export class ArtDirectionService {
             || !['SOURCE_REQUIRED', 'MANUAL_ASSET_REQUIRED'].includes(sourceTarget.art_direction_decisions[0].decision)) {
             throw new Error('[SOURCE_NOT_REQUESTED] Active decision does not request a source');
         }
-        const currentRequest=await getVisualReassessment(prisma,params.projectId,sourceTarget.id);
+        const currentRequest=await getVisualReassessment(db,params.projectId,sourceTarget.id);
         if(currentRequest&&(params.reassessmentGeneration!==currentRequest.generation||params.decisionId!==sourceTarget.art_direction_decisions[0].id))throw visualReassessmentError('VISUAL_REASSESSMENT_GENERATION_CONFLICT');
         let fileUrl = params.fileUrl?.trim() || '';
         let provenance = { ...params.provenance } as Record<string, unknown>;
@@ -455,7 +456,7 @@ export class ArtDirectionService {
         } else if (!isServerResolvableVisualUrl(fileUrl)) {
             throw new Error('[VISUAL_SOURCE_BYTES_REQUIRED] Local visual sources must be attached with fileDataBase64 for durable ingestion');
         }
-        return prisma.$transaction(async (tx) => {
+        const record = async (tx: Prisma.TransactionClient) => {
             await lockVisualContent(tx,params.projectId,params.contentItemId);
             const scope = { projectId: params.projectId, taskId: params.contentItemId };
             await lockOwnedPublicationTask(tx, scope);
@@ -486,7 +487,8 @@ export class ArtDirectionService {
             } });
             await tx.contentItem.update({ where: { id: item.id }, data: { visual_state: 'IN_REVIEW', handoff_state: 'blocked' } });
             return { asset_id: asset.id, visual_state: 'IN_REVIEW', content_revision: item.content_revision };
-        });
+        };
+        return internalTx ? record(internalTx) : prisma.$transaction(record);
     }
 
     async assertPublicationReady(projectId: number, contentItemId: number) {

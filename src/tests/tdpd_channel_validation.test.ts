@@ -468,6 +468,7 @@ test('POST /api/projects/:id/mcp/workspace-access issues the seven-role bundle o
     const originalCreateWorkspaceBundle = mcpAccessTokenService.createWorkspaceBundle;
     authService.verifyToken = () => ({ id: 1, email: 'owner@example.com', name: 'Owner' });
     authService.hasProjectAccess = async (_userId, _projectId, role) => role === 'owner';
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
     let received: unknown[] = [];
     mcpAccessTokenService.createWorkspaceBundle = async (...args: any[]) => {
         received = args;
@@ -481,14 +482,22 @@ test('POST /api/projects/:id/mcp/workspace-access issues the seven-role bundle o
             method: 'POST',
             url: '/api/projects/10/mcp/workspace-access',
             headers: { authorization: 'Bearer mock-token' },
-            payload: { userId: 22, label: 'Codex Cloud', expiresAt: '2026-12-01T00:00:00.000Z', rotate: true }
+            payload: { userId: 22, label: 'Codex Cloud', expiresAt, rotate: true }
         });
         assert.equal(response.statusCode, 200);
         assert.equal(response.headers['cache-control'], 'no-store');
         assert.deepEqual(received.slice(0, 4), [10, 22, 'Codex Cloud', 'http://127.0.0.1:8080/mcp']);
         assert.equal((received[4] as any).rotate, true);
-        assert.equal((received[4] as any).expiresAt.toISOString(), '2026-12-01T00:00:00.000Z');
+        assert.equal((received[4] as any).expiresAt.toISOString(), expiresAt);
         assert.equal(JSON.parse(response.body).accesses.length, 7);
+        received = [];
+        const expired = await app.inject({
+            method: 'POST', url: '/api/projects/10/mcp/workspace-access',
+            headers: { authorization: 'Bearer mock-token' },
+            payload: { userId: 22, label: 'Codex Cloud', expiresAt: new Date(Date.now() - 60000).toISOString(), rotate: true }
+        });
+        assert.equal(expired.statusCode, 400);
+        assert.equal(received.length, 0);
     } finally {
         authService.verifyToken = originalVerifyToken;
         authService.hasProjectAccess = originalHasAccess;

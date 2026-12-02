@@ -107,7 +107,7 @@ function extractVkConfig(channel: any) {
 function prepareTaskPayload(task: any, allowUnsupportedDryRun = false) {
     const channelType = task.channel?.type;
     const isVkVideo = channelType === 'vk' && visualMetadataFromProvenance(task.selected_asset?.provenance).mime_type === 'video/mp4';
-    const isVkClip = channelType === 'vk' && (task.visual_placement === 'clip' || isVkVideo);
+    const isVkClip = channelType === 'vk' && task.visual_placement === 'clip';
     const remoteVkClipReady = isVkClip && isVkRemoteDeliveryReady(task.project_id, task.channel?.config);
     const isTelegramVideo = ['telegram', 'telegram_chat'].includes(channelType) && !isTelegramStoryTask(task) && visualMetadataFromProvenance(task.selected_asset?.provenance).mime_type === 'video/mp4';
     const directSupported = ['telegram', 'vk'].includes(channelType) && (!isVkVideo || remoteVkClipReady);
@@ -223,7 +223,7 @@ export class TelegramTaskPublicationService {
         if (task.publication_mode === 'approval_required') {
             throw new Error('[OWNER_RELEASE_REQUIRED] Accepted content is not authorization to publish this task');
         }
-        const vkRemoteFeed = task.channel?.type === 'vk' && task.visual_placement === 'feed';
+        const vkRemoteFeed = task.channel?.type === 'vk' && ['feed', 'clip'].includes(task.visual_placement);
         if (task.publication_mode === 'owner_released' && vkRemoteFeed) {
             await db.$transaction(async (tx: import('@prisma/client').Prisma.TransactionClient) => { await verifyVkRemoteRelease(tx, task, args.projectId); }, { isolationLevel: 'Serializable' });
         } else if (task.publication_mode === 'owner_released') {

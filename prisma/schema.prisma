@@ -12,6 +12,7 @@ datasource db {
 // ============================================
 
 model User {
+  media_uploads MediaUpload[]
   id            Int      @id @default(autoincrement())
   email         String   @unique
   password_hash String
@@ -35,6 +36,7 @@ model User {
 // ============================================
 
 model Project {
+  media_uploads MediaUpload[]
   id              Int       @id @default(autoincrement())
   name            String
   slug            String    @unique
@@ -753,6 +755,7 @@ model WeekPackage {
 }
 
 model ContentItem {
+  media_uploads MediaUpload[]
   id                      Int       @id @default(autoincrement())
   project_id              Int
   week_package_id         Int?
@@ -1143,6 +1146,7 @@ model ApiDeliveryRecovery {
 }
 
 model ImageAsset {
+  media_uploads MediaUpload[]
   id               Int       @id @default(autoincrement())
   project_id       Int
   content_item_id  Int
@@ -1424,5 +1428,45 @@ model ProviderOAuthConnectionAttempt {
   failure_code         String?
   @@index([project_id, channel_id, created_at], map: "provider_oauth_channel_created_idx")
   @@map("provider_oauth_connection_attempts")
+  @@schema("planner")
+}
+
+// Private resumable source ingestion; never contains provider credentials.
+model MediaUpload {
+  id String @id
+  project_id Int
+  user_id Int
+  task_id Int
+  idempotency_key String
+  request_hash String
+  snapshot Json
+  file_name String
+  sha256 String
+  byte_size Int
+  state String @default("open")
+  lease_id String?
+  lease_until DateTime? @db.Timestamptz(6)
+  asset_id Int?
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  expires_at DateTime @db.Timestamptz(6)
+  chunks MediaUploadChunk[]
+  project Project @relation(fields:[project_id],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  user User @relation(fields:[user_id],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  task ContentItem @relation(fields:[task_id],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  asset ImageAsset? @relation(fields:[asset_id],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  @@unique([project_id, user_id, idempotency_key])
+  @@index([project_id, user_id, state, expires_at],map:"media_uploads_owner_state_idx")
+  @@map("media_uploads")
+  @@schema("planner")
+}
+
+model MediaUploadChunk {
+  upload_id String
+  part Int
+  sha256 String
+  data Bytes
+  upload MediaUpload @relation(fields: [upload_id], references: [id], onDelete: Cascade,onUpdate:NoAction)
+  @@id([upload_id, part])
+  @@map("media_upload_chunks")
   @@schema("planner")
 }

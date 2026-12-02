@@ -1,0 +1,200 @@
+diff --git a/.env.example b/.env.example
+index faeba18f..0efa2a52 100644
+--- a/.env.example
++++ b/.env.example
+@@ -173,0 +174,3 @@ DZEN1002_TEST_DATABASE_URL=
++
++# Exact operator-approved public storage hostnames for Clip MP4 fetching; no redirects.
++RPD_MEDIA_ALLOWED_HOSTS=
+diff --git a/services/provider-delivery/CLIPS-MCP-20261202.md b/services/provider-delivery/CLIPS-MCP-20261202.md
+new file mode 100644
+index 00000000..16b2b876
+--- /dev/null
++++ b/services/provider-delivery/CLIPS-MCP-20261202.md
+@@ -0,0 +1,11 @@
++# Existing VK executor: Clip safety and code-capability amendment
++
++This package preserves the existing remote executor's Clip implementation; it is not a new transport. The local reviewed source snapshot was copied from `contentops-remote-provider-delivery/verified/services/provider-delivery/src` into an isolated worktree based on9cac342c. That source had additional tracked and untracked work before this amendment; preserve provenance and review that dependency snapshot separately. The original checkout was not modified. No service activation, deployment, token, profile or live VK operation occurred.
++
++New changes: require Playwright chromiumSandbox:true, remove --no-sandbox, replace Clip fetching with a bounded50MiB MP4 stream using redirect:error and exact operator-approved R2 public storage hostnames. Configure RPD_MEDIA_ALLOWED_HOSTS with the existing Planner R2 `pub-<32hex>.r2.dev` hostname before rollout. It is not a credential and grants no VK authority. An empty/invalid allowlist holds Clip fetching. Other storage providers/custom domains are unsupported by this bounded amendment.
++
++Authenticated GET /capabilities returns self-reported code hash, scope, formats, limits and sandbox configuration without touching a browser, profile or journal. It does NOT prove native session, actor, community Clip rights, actual sandbox availability on the target kernel, publication authorization or successful publication. It cannot replace native UAT. Only the documented Planner command may call it in governed operations.
++
++Tests run in tests/tdpd/vk-clips-safety.compose.yaml without network and without opening a browser. Test fixtures cover actual Fastify authentication, streaming size cancellation, origin/redirect/MIME policy and captured Playwright launch options. A real sandboxed browser launch on the deployment target remains a separate release-readiness check. Do not silently disable the sandbox if that launch fails. Existing direct /session-status remains outside this amendment; no native-readiness repair/deployment from earlier work is claimed.
++
++Rollback must preserve journals, receipts, pending attempts and profile. Never redeploy an older executor over a started/uncertain publication to retry. Prepare exact remote build/source attestation and a no-active-operation cutover before rollout. The Planner change is in the separate codex/vk-clips-mcp-20261202 worktree. No live Clip send is part of this engineering amendment.
+diff --git a/services/provider-delivery/src/capabilities.ts b/services/provider-delivery/src/capabilities.ts
+new file mode 100644
+index 00000000..1f9a423f
+--- /dev/null
++++ b/services/provider-delivery/src/capabilities.ts
+@@ -0,0 +1,20 @@
++import {vkClipMediaOrigins} from './vk-media-download';
++import type {FastifyInstance} from 'fastify';
++import {createHash} from 'node:crypto';
++import {readFileSync} from 'node:fs';
++import {join} from 'node:path';
++import {verifyBearerToken,type ActiveRuntimeConfig} from './runtime-config';
++/** Authenticated self-reported code capability, deliberately without browser/session/journal access. */
++export function registerDeliveryCapabilities(app:FastifyInstance,config:ActiveRuntimeConfig):void{
++    const hash=createHash('sha256');
++    for(const name of ['runtime','runner','contract','vk-browser-adapter','vk-media-download','capabilities'])hash.update(readFileSync(join(__dirname,name+__filename.slice(__filename.lastIndexOf('.')))));
++    const buildSha256=hash.digest('hex');
++    app.get('/capabilities',async(request,reply)=>{
++        if(!verifyBearerToken(request.headers.authorization,config.authTokenSha256))return reply.code(401).header('cache-control','no-store').send({code:'RPD_UNAUTHORIZED'});
++        return reply.header('cache-control','no-store').send({protocol:'planner-delivery-capabilities/1',provider:'vk',
++            projectId:config.scope.projectId,accountId:config.scope.accountId,installationId:config.scope.installationId,
++            buildSha256,evidenceBasis:'self_reported_code',formats:['feed_image','clip_mp4'],maxVideoBytes:52428800,
++            chromiumSandbox:true,mediaOriginsConfigured:vkClipMediaOrigins().length>0,
++            nativeSession:'NOT_CHECKED',nativeClipPermission:'NOT_CHECKED',publicationAuthorized:false});
++    });
++}
+diff --git a/services/provider-delivery/src/runtime.ts b/services/provider-delivery/src/runtime.ts
+index 92ef4ab0..f84bc633 100644
+--- a/services/provider-delivery/src/runtime.ts
++++ b/services/provider-delivery/src/runtime.ts
+@@ -0,0 +1 @@
++import {registerDeliveryCapabilities} from './capabilities';
+@@ -100,0 +102 @@ export async function startActiveRuntime(input: ActiveRuntimeConfig, options: Ru
++        registerDeliveryCapabilities(app, config);
+diff --git a/services/provider-delivery/src/vk-browser-adapter.ts b/services/provider-delivery/src/vk-browser-adapter.ts
+index a5541e40..8bcd8b7f 100644
+--- a/services/provider-delivery/src/vk-browser-adapter.ts
++++ b/services/provider-delivery/src/vk-browser-adapter.ts
+@@ -0,0 +1 @@
++import {downloadVkClip} from './vk-media-download';
+@@ -14 +14,0 @@ const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+-const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
+@@ -57,16 +56,0 @@ async function downloadBoundedImage(imageUrl: string, signal: AbortSignal): Prom
+-async function downloadBoundedVideo(videoUrl: string, tmpDir: string, signal: AbortSignal): Promise<string> {
+-    const parsed = new URL(videoUrl);
+-    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) throw Error('RPD_VIDEO_URL');
+-    const response = await fetch(videoUrl, {signal, redirect: 'follow'});
+-    if (!response.ok) throw Error('RPD_VIDEO_FETCH');
+-    const contentLength = Number(response.headers.get('content-length') ?? '0');
+-    if (Number.isFinite(contentLength) && contentLength > MAX_VIDEO_BYTES) throw Error('RPD_VIDEO_SIZE');
+-    const buf = Buffer.from(await response.arrayBuffer());
+-    if (buf.length === 0 || buf.length > MAX_VIDEO_BYTES) throw Error('RPD_VIDEO_SIZE');
+-    const ct = (response.headers.get('content-type') ?? '').toLowerCase();
+-    const ext = ct.includes('webm') ? '.webm' : ct.includes('quicktime') || /\.mov(?:$|\?)/i.test(parsed.pathname) ? '.mov' : '.mp4';
+-    mkdirSync(tmpDir, {recursive: true, mode: 0o700});
+-    const tempPath = join(tmpDir, `vk-clip-${randomBytes(8).toString('hex')}${ext}`);
+-    writeFileSync(tempPath, buf, {mode: 0o600});
+-    return tempPath;
+-}
+@@ -116 +100,2 @@ export class VkBrowserDeliveryAdapter implements DeliveryAdapter {
+-            args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--disable-extensions', '--password-store=basic'],
++            chromiumSandbox: true,
++            args: [ '--disable-dev-shm-usage', '--disable-gpu', '--disable-extensions', '--password-store=basic'],
+@@ -247 +232 @@ export class VkBrowserDeliveryAdapter implements DeliveryAdapter {
+-            tempVideoPath = await downloadBoundedVideo(videoUrl, join(this.profileDir, '.rpd-tmp'), signal);
++            tempVideoPath = await downloadVkClip(videoUrl, join(this.profileDir, '.rpd-tmp'), signal);
+diff --git a/services/provider-delivery/src/vk-media-download.ts b/services/provider-delivery/src/vk-media-download.ts
+new file mode 100644
+index 00000000..74bec42e
+--- /dev/null
++++ b/services/provider-delivery/src/vk-media-download.ts
+@@ -0,0 +1,32 @@
++import {writeFileSync,mkdirSync} from 'node:fs';
++import {join} from 'node:path';
++import {randomBytes} from 'node:crypto';
++const MAX_VIDEO_BYTES=50*1024*1024;
++/** R2 public object hosts have provider-controlled DNS; do not allow arbitrary caller-owned origins. */
++export function vkClipMediaOrigins():string[]{
++    return(process.env.RPD_MEDIA_ALLOWED_HOSTS??'').split(',').map(host=>host.trim().toLowerCase()).filter(host=>/^pub-[a-f0-9]{32}\.r2\.dev$/.test(host));
++}
++/** Fetch only operator-approved storage hosts, without redirects or unbounded buffering. */
++export async function downloadVkClip(videoUrl:string,tmpDir:string,signal:AbortSignal,fetchImpl:typeof fetch=fetch):Promise<string>{
++    const url=new URL(videoUrl);
++    const hosts=vkClipMediaOrigins();
++    if(url.protocol!=='https:'||url.username||url.password||url.port||!hosts.includes(url.hostname.toLowerCase()))throw Error('RPD_VIDEO_ORIGIN');
++    const response=await fetchImpl(url,{signal,redirect:'error'});
++    if(!response.body)throw Error('RPD_VIDEO_FETCH');
++    const reader=response.body.getReader(),parts:Uint8Array[]=[];let total=0;
++    try{
++        if(!response.ok)throw Error('RPD_VIDEO_FETCH');
++        const size=Number(response.headers.get('content-length')??'0');
++        if(!Number.isFinite(size)||size>MAX_VIDEO_BYTES)throw Error('RPD_VIDEO_SIZE');
++        if(response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='video/mp4')throw Error('RPD_VIDEO_TYPE');
++        while(true){
++            if(signal.aborted)throw Error('RPD_CANCELLED');
++            const part=await reader.read();if(part.done)break;
++            total+=part.value.byteLength;if(total>MAX_VIDEO_BYTES)throw Error('RPD_VIDEO_SIZE');parts.push(part.value);
++        }
++    }finally{try{await reader.cancel();}finally{reader.releaseLock();}}
++    const bytes=Buffer.concat(parts);
++    if(bytes.length<12||bytes.subarray(4,8).toString('ascii')!=='ftyp')throw Error('RPD_VIDEO_TYPE');
++    mkdirSync(tmpDir,{recursive:true,mode:0o700});
++    const path=join(tmpDir,`vk-clip-${randomBytes(8).toString('hex')}.mp4`);writeFileSync(path,bytes,{mode:0o600});return path;
++}
+diff --git a/tests/tdpd/vk-clip-capabilities.test.cjs b/tests/tdpd/vk-clip-capabilities.test.cjs
+new file mode 100644
+index 00000000..dfba7eca
+--- /dev/null
++++ b/tests/tdpd/vk-clip-capabilities.test.cjs
+@@ -0,0 +1,24 @@
++const test=require('node:test'),assert=require('node:assert/strict'),{createHash}=require('node:crypto'),{mkdtempSync,readFileSync,rmSync}=require('node:fs');
++require('ts-node/register/transpile-only');
++const{downloadVkClip}=require('../../services/provider-delivery/src/vk-media-download.ts');
++test('Clip download is streamed, bounded, origin-restricted and redirect-free',async()=>{
++ const prior=process.env.RPD_MEDIA_ALLOWED_HOSTS;process.env.RPD_MEDIA_ALLOWED_HOSTS='pub-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.r2.dev';
++ const temp=mkdtempSync('/tmp/clip-test-');
++ try{
++ const bytes=Buffer.alloc(32);bytes.write('ftyp',4);let requested=0;
++ const fetcher=async(url,args)=>{requested++;assert.equal(url.hostname,'pub-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.r2.dev');assert.equal(args.redirect,'error');return new Response(bytes,{headers:{'content-type':'video/mp4'}});};
++ const path=await downloadVkClip('https://pub-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.r2.dev/video.mp4',temp,new AbortController().signal,fetcher);assert.deepEqual(readFileSync(path),bytes);
++ await assert.rejects(downloadVkClip('https://127.0.0.1/private',temp,new AbortController().signal,fetcher),/ORIGIN/);assert.equal(requested,1);
++ let cancelled=false;const stream=new ReadableStream({pull(controller){controller.enqueue(new Uint8Array(1024*1024));},cancel(){cancelled=true;}});
++ await assert.rejects(downloadVkClip('https://pub-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.r2.dev/oversized.mp4',temp,new AbortController().signal,async()=>new Response(stream,{headers:{'content-type':'video/mp4'}})),/SIZE/);assert.equal(cancelled,true);
++ await assert.rejects(downloadVkClip('https://pub-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.r2.dev/not-mp4',temp,new AbortController().signal,async()=>new Response('not video',{headers:{'content-type':'image/jpeg'}})),/TYPE/);
++ }finally{if(prior===undefined)delete process.env.RPD_MEDIA_ALLOWED_HOSTS;else process.env.RPD_MEDIA_ALLOWED_HOSTS=prior;rmSync(temp,{recursive:true});}
++});
++test('Authenticated capabilities report code only and have no browser/profile/journal dependency',async()=>{
++ const Fastify=require('fastify');const{registerDeliveryCapabilities}=require('../../services/provider-delivery/src/capabilities.ts');
++ const app=Fastify({logger:false}),token='synthetic-capability-token';registerDeliveryCapabilities(app,{authTokenSha256:createHash('sha256').update(token).digest('hex'),scope:{projectId:71,accountId:'-7654321',installationId:'fixture'}});
++ try{assert.equal((await app.inject({method:'GET',url:'/capabilities'})).statusCode,401);
++ const response=await app.inject({method:'GET',url:'/capabilities',headers:{authorization:`Bearer ${token}`}});assert.equal(response.statusCode,200);const body=response.json();
++ assert.ok(body.formats.includes('clip_mp4'));assert.equal(body.nativeSession,'NOT_CHECKED');assert.equal(body.publicationAuthorized,false);assert.equal(body.chromiumSandbox,true);assert.match(body.buildSha256,/^[a-f0-9]{64}$/);assert.ok(!response.body.includes(token));
++ }finally{await app.close();}
++});
+diff --git a/tests/tdpd/vk-clip-sandbox.test.cjs b/tests/tdpd/vk-clip-sandbox.test.cjs
+new file mode 100644
+index 00000000..d31fd630
+--- /dev/null
++++ b/tests/tdpd/vk-clip-sandbox.test.cjs
+@@ -0,0 +1,7 @@
++const test=require('node:test'),assert=require('node:assert/strict');require('ts-node/register/transpile-only');
++test('VK existing adapter preserves Chromium sandbox without opening a browser',async()=>{
++ const{chromium}=require('playwright');const original=chromium.launchPersistentContext;let options;
++ chromium.launchPersistentContext=async(_profile,input)=>{options=input;return{close:async()=>{}};};
++ try{const{VkBrowserDeliveryAdapter}=require('../../services/provider-delivery/src/vk-browser-adapter.ts');const adapter=new VkBrowserDeliveryAdapter('/tmp/synthetic-no-profile');await adapter.launchContext();assert.equal(options.chromiumSandbox,true);assert.ok(!options.args.includes('--no-sandbox'));await adapter.stop();}
++ finally{chromium.launchPersistentContext=original;}
++});
+diff --git a/tests/tdpd/vk-clips-safety.compose.yaml b/tests/tdpd/vk-clips-safety.compose.yaml
+new file mode 100644
+index 00000000..3c8d0453
+--- /dev/null
++++ b/tests/tdpd/vk-clips-safety.compose.yaml
+@@ -0,0 +1,22 @@
++name: vk-clips-provider-safety
++services:
++  checks:
++    image: planner-vk-clips-check:node24
++    platform: linux/amd64
++    user: '1000:1000'
++    init: true
++    read_only: true
++    network_mode: none
++    working_dir: /workspace
++    volumes: [../..:/workspace:ro]
++    environment:
++      NODE_PATH: /opt/planner/node_modules
++      TS_NODE_PROJECT: /workspace/tsconfig.json
++      HOME: /tmp
++    tmpfs: ['/tmp:rw,nosuid,nodev,size=256m,mode=1777', '/fault:rw,nosuid,nodev,size=1m,mode=1777', '/opt/planner/rpd-dist:rw,nosuid,nodev,size=64m,mode=1777']
++    mem_limit: 2g
++    cpus: 2
++    pids_limit: 256
++    cap_drop: [ALL]
++    security_opt: ['no-new-privileges:true']
++    logging: {driver: json-file, options: {max-size: '5m', max-file: '2'}}

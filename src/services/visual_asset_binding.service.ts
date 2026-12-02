@@ -70,11 +70,12 @@ function mp4Metadata(buffer: Buffer) {
 
 export function inspectVisualBinary(buffer: Buffer, declaredMimeType?: string | null): VisualBinaryMetadata {
     if (!buffer.length) throw new Error('[VISUAL_SOURCE_EMPTY] Visual source is empty');
-    if (buffer.length > MAX_VISUAL_BYTES) throw new Error('[VISUAL_SOURCE_TOO_LARGE] Visual source exceeds 10 MB');
+    if (buffer.length > 50 * 1024 * 1024) throw new Error('[VISUAL_SOURCE_TOO_LARGE] Visual source exceeds its media size limit');
     const detected = pngMetadata(buffer) || jpegMetadata(buffer) || gifMetadata(buffer) || webpMetadata(buffer) || mp4Metadata(buffer);
     if (!detected || !MANAGED_MIME_TYPES.has(detected.mimeType)) {
         throw new Error('[VISUAL_SOURCE_TYPE_UNSUPPORTED] Only PNG, JPEG, GIF, WebP and MP4 sources are supported');
     }
+    if (detected.mimeType !== 'video/mp4' && buffer.length > MAX_VISUAL_BYTES) throw new Error('[VISUAL_SOURCE_TOO_LARGE] Visual source exceeds its media size limit');
     const declared = declaredMimeType?.split(';')[0].trim().toLowerCase();
     if (declared && declared !== detected.mimeType) {
         throw new Error('[VISUAL_SOURCE_MIME_MISMATCH] Declared MIME type does not match the file');

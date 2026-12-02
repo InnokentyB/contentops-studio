@@ -43,15 +43,15 @@ test('VRL06 actual Publisher MCP release is discoverable, scoped and rejects for
  const good=await client.callTool({name:t.name,arguments:f.args});assert.ok(!good.isError);assert.equal(good.structuredContent.publication_mode,'owner_released');assert.equal(f.events.length,1);
  }finally{await client.close();await server.close();}
 });
-test('VRL07 original sender dry-run accepts VK proof, and claim rechecks before one explicit remote send',async t=>{
+for(const placement of ['feed','clip'])test(`VRL07 ${placement} sender dry-run accepts VK proof, and claim rechecks before one explicit remote send`,async t=>{
  process.env.TELEGRAM_BOT_TOKEN||='test:fixture';process.env.SUPABASE_URL||='https://example.supabase.co';process.env.SUPABASE_KEY||='fixture';
  const{TelegramTaskPublicationService}=require('../../src/services/telegram_task_publication.service.ts');
- const f=fixture();await releaseVkRemoteTask(f.args,principal,f.deps);
+ const f=fixture();if(placement==='clip'){f.task.visual_placement='clip';f.task.selected_asset.placement='clip';f.task.selected_asset.provenance.planner_storage={sha256:hash('original'),mime_type:'video/mp4',byte_size:12345};f.decision.placement='clip';f.decision.decision='MANUAL_ASSET_REQUIRED';}await releaseVkRemoteTask(f.args,principal,f.deps);
  const prior={...process.env};Object.assign(process.env,{VK_DELIVERY_ENDPOINT:conf.endpoint,VK_DELIVERY_BEARER_TOKEN:conf.bearerToken,VK_DELIVERY_INSTALLATION_ID:conf.installationId,VK_DELIVERY_PROJECT_ID:String(conf.projectId),VK_DELIVERY_ACCOUNT_ID:conf.accountId});t.after(()=>{for(const k of Object.keys(process.env))if(!(k in prior))delete process.env[k];Object.assign(process.env,prior);});
  let checks=0,sends=0,facts=0;f.tx.projectMember.findFirst=async()=>({user_id:principal.userId});f.tx.workflowEvent.findUnique=async()=>null;
  const itemUpdate=f.tx.contentItem.updateMany;f.tx.contentItem.updateMany=async({data})=>{if(data.status)f.task.status=data.status;return{count:1};};f.tx.contentItem.update=async()=>f.task;
  const db={...f.tx,$transaction:fn=>fn(f.tx)};
- const service=new TelegramTaskPublicationService({prisma:db,verifyVkRemoteRelease:async(tx,task,project)=>{checks++;await assertVkRemoteRelease(tx,task,project,f.deps);},publisher:{publishVkTask:async()=>{sends++;return{publishedLink:'https://vk.com/wall-7654321_501',metrics:{vk_owner_id:conf.accountId,vk_post_id:'501'}};}},publicationFacts:{record:async()=>{facts++;}}});
+ const service=new TelegramTaskPublicationService({prisma:db,verifyVkRemoteRelease:async(tx,task,project)=>{checks++;await assertVkRemoteRelease(tx,task,project,f.deps);},publisher:{publishVkTask:async()=>{sends++;return{publishedLink:placement==='clip'?'https://vk.com/clip-7654321_501':'https://vk.com/wall-7654321_501',metrics:{vk_owner_id:conf.accountId,vk_post_id:'501',vk_object_id:placement==='clip'?'clip-7654321_501':'-7654321_501'}};}},publicationFacts:{record:async()=>{facts++;}}});
  const preview=await service.execute({projectId:71,taskId:81,dryRun:true});assert.equal(preview.route_executable,true);assert.equal(preview.delivery,'vk_remote_adapter');assert.equal(sends,0);assert.equal(checks,1);
  const result=await service.execute({projectId:71,taskId:81,dryRun:false,idempotencyKey:'fixture-send-v1'});assert.equal(result.mode,'published');assert.equal(sends,1);assert.equal(facts,1);assert.equal(checks,3);
 });
@@ -79,4 +79,33 @@ test('VRL11 registered remote Clip routing retains video payload and exact provi
  f.tx.projectMember.findFirst=async()=>({user_id:51});f.tx.workflowEvent.findUnique=async()=>null;f.tx.contentItem.updateMany=async()=>({count:1});f.tx.contentItem.update=async()=>f.task;let calls=0;
  const service=new TelegramTaskPublicationService({prisma:{...f.tx,$transaction:fn=>fn(f.tx)},publisher:{publishVkTask:async payload=>{calls++;assert.equal(payload.placement,'clip');assert.equal(payload.videoUrl,f.task.selected_asset.file_url);assert.equal(payload.imageUrl,undefined);return{publishedLink:'https://vk.com/clip-7654321_502',metrics:{vk_owner_id:conf.accountId,vk_object_id:'clip-7654321_502'}};}},publicationFacts:{record:async()=>{}}});
  const result=await service.execute({projectId:71,taskId:81,idempotencyKey:'fixture-clip-route'});assert.equal(result.mode,'published');assert.equal(result.delivery_method,'vk_remote_adapter');assert.equal(calls,1);
+});
+
+test('VRC01 source-provided approved Clip receives exact reusable release and rechecks at send',async()=>{
+ const f=fixture();f.task.visual_placement='clip';f.task.selected_asset.placement='clip';
+ f.task.selected_asset.provenance.planner_storage={sha256:hash('original'),mime_type:'video/mp4',byte_size:12345};
+ f.decision.placement='clip';f.decision.decision='MANUAL_ASSET_REQUIRED';
+ const proof=await releaseVkRemoteTask(f.args,principal,f.deps);assert.equal(proof.placement,'clip');
+ await assertVkRemoteRelease(f.tx,f.task,71,f.deps);
+ f.task.visual_placement='feed';await assert.rejects(assertVkRemoteRelease(f.tx,f.task,71,f.deps));
+});
+test('VRC02 Clip rejects wrong format, oversize, wrong decision and placement without audit',async()=>{
+ for(const mutate of [f=>f.task.selected_asset.provenance.planner_storage.mime_type='image/jpeg',f=>f.task.selected_asset.provenance.planner_storage.byte_size=52428801,f=>f.decision.placement='feed',f=>f.decision.decision='NO_VISUAL_NEEDED',f=>f.task.draft_text='x'.repeat(4001)]){
+ const f=fixture();f.task.visual_placement='clip';f.task.selected_asset.placement='clip';f.task.selected_asset.provenance.planner_storage={sha256:hash('original'),mime_type:'video/mp4',byte_size:12345};f.decision.placement='clip';f.decision.decision='MANUAL_ASSET_REQUIRED';mutate(f);
+ await assert.rejects(releaseVkRemoteTask(f.args,principal,f.deps));assert.equal(f.events.length,0);
+ }
+});
+test('VRC03 existing binary inspector admits bounded MP4 above image limit but preserves image limit',()=>{
+ const{inspectVisualBinary}=require('../../src/services/visual_asset_binding.service.ts');
+ const mp4=Buffer.alloc(10*1024*1024+1);mp4.write('ftyp',4);assert.equal(inspectVisualBinary(mp4,'video/mp4').byte_size,mp4.length);
+ const tooLarge=Buffer.alloc(50*1024*1024+1);tooLarge.write('ftyp',4);assert.throws(()=>inspectVisualBinary(tooLarge,'video/mp4'),/TOO_LARGE/);
+ const png=Buffer.alloc(10*1024*1024+1);Buffer.from([137,80,78,71,13,10,26,10]).copy(png);assert.throws(()=>inspectVisualBinary(png,'image/png'),/TOO_LARGE/);
+});
+test('VRC04 a feed MP4 never silently changes placement to Clip or calls the remote service',async t=>{
+ process.env.TELEGRAM_BOT_TOKEN||='test:fixture';process.env.SUPABASE_URL||='https://example.supabase.co';process.env.SUPABASE_KEY||='fixture';
+ const{TelegramTaskPublicationService}=require('../../src/services/telegram_task_publication.service.ts'),f=fixture();f.task.publication_mode='connector_auto';f.task.selected_asset.provenance.planner_storage={mime_type:'video/mp4'};
+ const prior={...process.env};Object.assign(process.env,{VK_DELIVERY_ENDPOINT:conf.endpoint,VK_DELIVERY_BEARER_TOKEN:conf.bearerToken,VK_DELIVERY_INSTALLATION_ID:conf.installationId,VK_DELIVERY_PROJECT_ID:'71',VK_DELIVERY_ACCOUNT_ID:conf.accountId});t.after(()=>{for(const k of Object.keys(process.env))if(!(k in prior))delete process.env[k];Object.assign(process.env,prior);});
+ let sends=0;f.tx.projectMember.findFirst=async()=>({user_id:51});f.tx.workflowEvent.findUnique=async()=>null;
+ const service=new TelegramTaskPublicationService({prisma:{...f.tx,$transaction:fn=>fn(f.tx)},publisher:{publishVkTask:async()=>{sends++;}},publicationFacts:{record:async()=>assert.fail('no fact')}});
+ await assert.rejects(service.execute({projectId:71,taskId:81,idempotencyKey:'fixture-feed-video'}),/VK_NATIVE_VIDEO_ADAPTER_UNSUPPORTED/);assert.equal(sends,0);assert.equal(f.task.visual_placement,'feed');
 });

@@ -35,3 +35,13 @@ test('VRPG03 revoked owner and changed asset block proof under actual transactio
  await assert.rejects(db.$transaction(tx=>assertVkRemoteRelease(tx,task,f.project.id,f.deps),{isolationLevel:'Serializable'}));
  await db.projectMember.updateMany({where:{project_id:f.project.id},data:{role:'editor'}});await assert.rejects(releaseVkRemoteTask(f.args,f.principal,f.deps));assert.equal(provider,0);
 });
+test('VRPG04 actual source-provided MP4 Clip release binds placement, decision and asset inside locks',async t=>{
+ const f=await fixture(t);await db.contentItem.update({where:{id:f.item.id},data:{visual_placement:'clip'}});
+ await db.artDirectionDecision.updateMany({where:{content_item_id:f.item.id},data:{placement:'clip',decision:'MANUAL_ASSET_REQUIRED'}});
+ await db.imageAsset.update({where:{id:f.asset.id},data:{placement:'clip',file_url:'https://assets.example.invalid/clip.mp4',provenance:{planner_storage:{sha256:hash('original'),mime_type:'video/mp4',byte_size:12345}}}});
+ const proof=await releaseVkRemoteTask(f.args,f.principal,f.deps);assert.equal(proof.placement,'clip');
+ const task=await db.contentItem.findUnique({where:{id:f.item.id},include:{channel:true,selected_asset:true,publication_fact:true}});
+ await db.$transaction(tx=>assertVkRemoteRelease(tx,task,f.project.id,f.deps),{isolationLevel:'Serializable'});
+ await db.contentItem.update({where:{id:f.item.id},data:{visual_placement:'feed'}});
+ await assert.rejects(db.$transaction(tx=>assertVkRemoteRelease(tx,task,f.project.id,f.deps),{isolationLevel:'Serializable'}));assert.equal(provider,0);
+});

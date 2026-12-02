@@ -24,7 +24,7 @@ COPY --chown=1000:1000 ops/terminal-operation-review/review.cjs ./ops/terminal-o
 COPY --chown=1000:1000 ops/terminal-operation-review/native.cjs ./ops/terminal-operation-review/native.cjs
 COPY --chown=1000:1000 ops/terminal-external-census-20261026/census.cjs ./ops/terminal-external-census-20261026/census.cjs
 RUN mkdir -p node_modules/.prisma dist frontend/node_modules/.vite-temp \
-    && chown 1000:1000 /opt/planner node_modules node_modules/.prisma node_modules/@prisma/engines node_modules/@prisma/client dist frontend frontend/node_modules frontend/node_modules/.vite-temp
+    && chown 1000:1000 /opt/planner /opt/planner/package.json /opt/planner/package-lock.json /opt/planner/frontend/package.json /opt/planner/frontend/package-lock.json node_modules node_modules/.prisma node_modules/@prisma/engines node_modules/@prisma/client dist frontend frontend/node_modules frontend/node_modules/.vite-temp
 USER 1000:1000
 RUN NODE_OPTIONS=--max-old-space-size=1536 DATABASE_URL=postgresql://synthetic:synthetic@127.0.0.1:1/synthetic npm run build:backend \
     && npm run build --prefix frontend \

@@ -238,11 +238,12 @@ export class ImageAssetService {
     /**
      * Review an image asset candidate (approve or reject).
      */
-    async reviewImageAsset(args: ReviewImageAssetArgs) {
+    async reviewImageAsset(args: ReviewImageAssetArgs, internalTx?: Prisma.TransactionClient) {
+        const db=internalTx||prisma;
         const { projectId, actorId, assetId, decision, reason, qaReport } = args;
-        await requireProjectActorAccess(projectId, actorId);
+        await requireProjectActorAccess(projectId, actorId, db);
 
-        let asset = await prisma.imageAsset.findFirst({
+        let asset = await db.imageAsset.findFirst({
             where: { id: assetId, project_id: projectId },
             include: { content_item: true, decision: true },
         });
@@ -251,14 +252,14 @@ export class ImageAssetService {
             throw new Error(`ImageAsset ${assetId} not found`);
         }
 
-        await assertOwnedRestMutable(prisma, { projectId, taskId: asset.content_item_id });
+        await assertOwnedRestMutable(db, { projectId, taskId: asset.content_item_id });
         if (decision === 'approved' && (!asset.decision || asset.content_revision !== asset.content_item.accepted_revision)) {
             throw new Error('[STALE_VISUAL_ASSET] Asset is not bound to the current accepted decision and revision');
         }
         const visualContentId=asset.content_item_id;
         const observedAssetUpdatedAt=asset.updated_at.getTime();
         const observedContentUpdatedAt=asset.content_item.updated_at.getTime();
-        const updated = await withOwnedRestMutation(prisma, { projectId, taskId: visualContentId }, async (tx) => {
+        const record = async (tx: Prisma.TransactionClient) => {
             await lockVisualContent(tx,projectId,visualContentId);
             const current=await tx.imageAsset.findFirst({where:{id:assetId,project_id:projectId},include:{content_item:true,decision:true}});
             if(!current)throw visualReassessmentError('VISUAL_REASSESSMENT_ASSET_MISSING');
@@ -298,7 +299,8 @@ export class ImageAssetService {
             }
             if (decision === 'approved' && durable) await cancelSupersededVisualWork(tx, asset);
             return reviewed;
-        }).catch((error:unknown)=>{
+        };
+        const updated = await (internalTx ? record(internalTx) : withOwnedRestMutation(prisma, { projectId, taskId: visualContentId }, record)).catch((error:unknown)=>{
             if(error instanceof Error&&/^\[VISUAL_REASSESSMENT_[A-Z_]+\]/.test(error.message))throw error;
             throw visualReassessmentError('VISUAL_REASSESSMENT_STORAGE_OR_PLACEMENT_CHECK_FAILED');
         });
