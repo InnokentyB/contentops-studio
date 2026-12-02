@@ -10,3 +10,11 @@ test('Malformed/foreign/oversize/unsupported capability cannot prove readiness o
  for(const body of [{...report,projectId:72},{...report,accountId:'-777'},{...report,secret:'CANARY_SECRET'},'x'.repeat(17000)])await assert.rejects(fetchVkRemoteCapabilities(config,async()=>Response.json(body)),/CAPABILITIES_UNVERIFIED/);
  await assert.rejects(fetchVkRemoteCapabilities(config,async()=>new Response('secret',{status:404})),/CAPABILITIES_UNVERIFIED/);
 });
+test('Capability failures identify repair boundary without leaking response, URL or bearer',async()=>{
+ for(const status of [401,403,404,503])await assert.rejects(fetchVkRemoteCapabilities(config,async()=>new Response('CANARY_SECRET',{status})),error=>error.reason==='HTTP_STATUS'&&error.httpStatus===status&&!JSON.stringify(error).includes('CANARY'));
+ await assert.rejects(fetchVkRemoteCapabilities(config,async()=>{throw new Error('CANARY_SECRET')}),error=>error.reason==='NETWORK_ERROR'&&!error.message.includes('CANARY'));
+ await assert.rejects(fetchVkRemoteCapabilities(config,async()=>{throw new DOMException('CANARY_SECRET','TimeoutError')}),error=>error.reason==='TIMEOUT');
+ await assert.rejects(fetchVkRemoteCapabilities(config,async()=>new Response('CANARY_SECRET')),error=>error.reason==='INVALID_JSON');
+ await assert.rejects(fetchVkRemoteCapabilities(config,async()=>Response.json({...report,projectId:72})),error=>error.reason==='SCOPE_MISMATCH');
+ await assert.rejects(fetchVkRemoteCapabilities(config,async()=>Response.json({...report,secret:'CANARY_SECRET'})),error=>error.reason==='INVALID_REPORT');
+});
