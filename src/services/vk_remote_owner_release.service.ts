@@ -24,14 +24,14 @@ async function currentProof(tx:Prisma.TransactionClient,raw:unknown,projectId:nu
     if(task.project_id!==projectId||!config||config.projectId!==projectId||config.accountId!==accountId)throw Error('[VK_REMOTE_RELEASE_ROUTE_MISMATCH]');
     await requireOwner(tx,projectId,userId);
     const decision=await tx.artDirectionDecision.findFirst({where:{id:task.selected_asset.decision_id,project_id:projectId,content_item_id:task.id,
-        source_content_revision:task.accepted_revision,status:'active',placement:'feed',channel:VK_REMOTE_RELEASE_PLATFORM,decision:VK_REMOTE_RELEASE_ART_ACTION},select:{id:true,decision_version:true,status:true}});
-    if(!decision||decision.status!=='active'||decision.decision_version!==task.visual_decision_version)throw Error('[VK_REMOTE_RELEASE_DECISION_MISMATCH]');
+        source_content_revision:task.accepted_revision,status:'active',placement:task.visual_placement,channel:VK_REMOTE_RELEASE_PLATFORM,decision:{in:task.visual_placement==='clip'?['GENERATE','SOURCE_REQUIRED','MANUAL_ASSET_REQUIRED']:[VK_REMOTE_RELEASE_ART_ACTION]}},select:{id:true,decision_version:true,status:true,placement:true,decision:true}});
+    if(!decision||decision.status!=='active'||decision.decision_version!==task.visual_decision_version||decision.placement!==task.visual_placement||!(task.visual_placement==='clip'?['GENERATE','SOURCE_REQUIRED','MANUAL_ASSET_REQUIRED']:[VK_REMOTE_RELEASE_ART_ACTION]).includes(decision.decision))throw Error('[VK_REMOTE_RELEASE_DECISION_MISMATCH]');
     return{protocol:'vk-remote-owner-release/1',project_id:projectId,task_id:task.id,channel_id:task.channel_id,
         content_revision:task.content_revision,accepted_revision:task.accepted_revision,body_sha256:remoteReleaseHash(task.draft_text),
         selected_asset_id:task.selected_asset_id,asset_sha256:assetSha256,decision_id:decision.id,decision_version:decision.decision_version,
         schedule_at:task.schedule_at.toISOString(),publish_at:task.publish_at.toISOString(),manifest_checksum:await deps.manifest(projectId,userId,tx),
         account_id:config.accountId,installation_id:config.installationId,endpoint_sha256:remoteReleaseHash(config.endpoint),asset_url_sha256:remoteReleaseHash(task.selected_asset.file_url),
-        placement:'feed',publication_mode:'owner_released',published:false,explicit_send_required:true};
+        placement:task.visual_placement,publication_mode:'owner_released',published:false,explicit_send_required:true};
 }
 async function assertNoHistory(tx:Prisma.TransactionClient,projectId:number,taskId:number):Promise<void>{
     if(await tx.deliveryAttempt.findFirst({where:{project_id:projectId,content_item_id:taskId}}))throw Error('[DELIVERY_ATTEMPT_EXISTS]');

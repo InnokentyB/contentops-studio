@@ -134,7 +134,7 @@ export class StorageService {
         };
     }
 
-    async uploadFileFromBuffer(buffer: Buffer, mimeType: string, destinationPath: string): Promise<string> {
+    async uploadFileFromBuffer(buffer: Buffer, mimeType: string, destinationPath: string, signal?: AbortSignal): Promise<string> {
         const objectKey = normalizeObjectKey(destinationPath);
         const r2 = this.r2Config();
         if (r2) {
@@ -144,10 +144,11 @@ export class StorageService {
                 Body: buffer,
                 ContentType: mimeType,
                 CacheControl: 'public, max-age=31536000, immutable'
-            }));
+            }), { abortSignal: signal });
             return `${r2.publicBaseUrl}/${objectKey.split('/').map(encodeURIComponent).join('/')}`;
         }
 
+        if (signal) throw Error('[STORAGE_BOUNDED_INGEST_REQUIRES_R2]');
         try {
             const supabaseClient = this.getSupabaseClient();
             const { error } = await supabaseClient.storage

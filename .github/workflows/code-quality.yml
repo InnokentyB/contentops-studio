@@ -30,6 +30,11 @@ jobs:
           docker compose -f ops/quality/compose.yaml --profile build run --rm --no-deps -e TELEGRAM_BOT_TOKEN=123:synthetic-test-only -e DATABASE_URL=postgresql://synthetic:synthetic@127.0.0.1:1/synthetic -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/workspace build-check node --test --test-concurrency=1 /workspace/tests/tdpd/vk-remote-owner-release.test.cjs /workspace/tests/tdpd/vk-remote-routing-isolation.test.cjs
           docker compose -f tests/tdpd/vk-remote-release.compose.yaml run --rm checks /opt/planner/node_modules/.bin/prisma db push --schema /workspace/prisma/schema.prisma
           docker compose -f tests/tdpd/vk-remote-release.compose.yaml run --rm checks node --test --test-concurrency=1 /workspace/tests/tdpd/vk-remote-owner-release-postgres.test.cjs
+      - name: Publisher MP4 ingestion and VK Clip contracts (no provider)
+        run: |
+          docker compose -f ops/quality/compose.yaml --profile build run --rm --no-deps -e TELEGRAM_BOT_TOKEN=123:synthetic-test-only -e DATABASE_URL=postgresql://synthetic:synthetic@127.0.0.1:1/synthetic build-check node --test --test-concurrency=1 /workspace/tests/tdpd/media-upload.test.cjs /workspace/tests/tdpd/vk-remote-capabilities.test.cjs
+          docker compose -f tests/tdpd/vk-clips-mcp.compose.yaml run --rm checks node /workspace/tests/tdpd/media-upload-base-schema.cjs
+          docker compose -f tests/tdpd/vk-clips-mcp.compose.yaml run --rm checks node --test /workspace/tests/tdpd/media-upload-postgres.test.cjs
       - name: Settings cache and MCP authorization egress regressions (no provider)
         run: docker compose -f ops/quality/compose.yaml --profile build run --rm --no-deps -e TELEGRAM_BOT_TOKEN=123:synthetic-test-only -e EGRESS_DIST=/opt/planner/dist build-check node --test /workspace/tests/egress/*.test.cjs
       - name: Backup reuse and concurrency contract (synthetic archives only)
