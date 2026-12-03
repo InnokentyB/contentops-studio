@@ -250,3 +250,44 @@ export async function deliverVkViaRemoteAdapter(
         },
     };
 }
+
+export async function reconcileAbsentVkRemoteTask(
+    params: { projectId: number; taskId: number; channelConfig: Record<string, unknown> | null | undefined },
+    options?: { env?: Record<string, string | undefined>; fetchImpl?: FetchLike }
+): Promise<{ resolved: boolean; previousState: string | null }> {
+    const config = resolveVkRemoteDeliveryConfig(options?.env ?? process.env);
+    if (!config) throw new Error('[VK_REMOTE_DELIVERY_NOT_CONFIGURED]');
+    const accountId = extractNormalizedVkAccountId(params.channelConfig);
+    if (params.projectId !== config.projectId || accountId !== config.accountId) {
+        throw new Error('[VK_REMOTE_DELIVERY_SCOPE_MISMATCH]');
+    }
+    const endpoint = new URL(config.endpoint);
+    endpoint.pathname = endpoint.pathname.replace(/\/deliver\/?$/, '/reconcile-absent');
+    endpoint.search = '';
+    endpoint.hash = '';
+    if (endpoint.pathname === new URL(config.endpoint).pathname) {
+        throw new Error('[VK_REMOTE_RECONCILE_ENDPOINT_UNSUPPORTED]');
+    }
+    const fetchImpl = options?.fetchImpl ?? fetch;
+    const response = await fetchImpl(endpoint, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${config.bearerToken}` },
+        body: JSON.stringify({
+            projectId: config.projectId,
+            accountId: config.accountId,
+            installationId: config.installationId,
+            taskId: params.taskId,
+            reason: 'owner_confirmed_absent',
+        }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) {
+        throw new Error(`[VK_REMOTE_RECONCILE_FAILED_HTTP_${response.status}]`);
+    }
+    const data = (await response.json()) as { resolved?: unknown; previousState?: unknown };
+    return {
+        resolved: data.resolved === true,
+        previousState: typeof data.previousState === 'string' ? data.previousState : null,
+    };
+}
