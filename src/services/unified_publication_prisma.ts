@@ -1,5 +1,5 @@
 import prisma from '../db';
-import { isVkRemoteDeliveryReady, deliverVkViaRemoteAdapter } from './vk_remote_delivery.client';
+import { isVkRemoteDeliveryReady, deliverVkViaRemoteAdapter, reconcileAbsentVkRemoteTask } from './vk_remote_delivery.client';
 import { publishDirect } from './mcp_publication/direct_publish';
 import { UNIFIED_APPROVE_COMMAND } from './unified_publication_contract';
 import type { UnifiedDispatchOutcome, UnifiedPublicationDeps, UnifiedTaskRecord } from './unified_publication.service';
@@ -109,6 +109,16 @@ function createDeps(client: Prisma.TransactionClient | typeof prisma): UnifiedPu
                 data: { published_link: permalink, status: 'published' },
             });
             return { id: taskId, permalink };
+        },
+        async reconcileRemoteAbsent(task) {
+            if (task.channel?.type === 'vk') {
+                return reconcileAbsentVkRemoteTask({
+                    projectId: task.project_id,
+                    taskId: task.id,
+                    channelConfig: (task.channel.config ?? {}) as Record<string, unknown>,
+                });
+            }
+            return { resolved: false, previousState: null };
         },
     };
 }

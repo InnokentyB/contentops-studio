@@ -66,6 +66,7 @@ export interface UnifiedPublicationDeps {
     listAttempts(projectId: number, taskId: number): Promise<UnifiedAttemptRecord[]>;
     dispatch(task: UnifiedTaskRecord, idempotencyKey: string): Promise<UnifiedDispatchOutcome>;
     recordManualReconciliation(projectId: number, taskId: number, permalink: string): Promise<{ id: number; permalink: string | null }>;
+    reconcileRemoteAbsent?(task: UnifiedTaskRecord): Promise<{ resolved: boolean; previousState: string | null }>;
 }
 
 const approvalStateSchema = z.object({ package_hash: z.string().regex(/^[a-f0-9]{64}$/) });
@@ -210,7 +211,7 @@ export async function reconcilePublication(
     deps: UnifiedPublicationDeps
 ) {
     const args = reconcilePublicationInput.parse(input);
-    await requireOwner(deps, args.projectId, principal);
+    const owner = await requireOwner(deps, args.projectId, principal);
     const task = await deps.getTask(args.projectId, args.taskId);
     if (!task) throw Error('[TASK_NOT_FOUND]');
     if (task.publication_fact?.outcome === 'published' || task.published_link) {
@@ -219,6 +220,25 @@ export async function reconcilePublication(
     if (args.confirmedPermalink) {
         const fact = await deps.recordManualReconciliation(args.projectId, args.taskId, args.confirmedPermalink);
         return { state: 'RECONCILED_PUBLISHED' as const, retryAllowed: false, factId: fact.id, permalink: fact.permalink };
+    }
+    if (args.confirmedAbsent) {
+        const remote = deps.reconcileRemoteAbsent
+            ? await deps.reconcileRemoteAbsent(task)
+            : { resolved: false, previousState: null };
+        await deps.recordEvent({
+            project_id: args.projectId,
+            content_item_id: args.taskId,
+            actor_id: owner.actorId,
+            command: 'ba_reconcile_publication',
+            idempotency_key: `reconcile-absent:${args.projectId}:${args.taskId}:${Date.now()}`,
+            after_state: { resolution: 'owner_confirmed_absent', remote_resolved: remote.resolved, previous_state: remote.previousState },
+        });
+        return {
+            state: 'RECONCILED_ABSENT' as const,
+            retryAllowed: true,
+            remoteResolved: remote.resolved,
+            previousState: remote.previousState,
+        };
     }
     const attempts = await deps.listAttempts(args.projectId, args.taskId);
     const latest = attempts[attempts.length - 1];

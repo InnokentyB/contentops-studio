@@ -195,6 +195,22 @@ test('reconcilePublication distinguishes FAILED_BEFORE_SUBMIT from UNCERTAIN_AFT
     assert.equal(confirmed.permalink, 'https://vk.com/clip-240051152_456239009');
 });
 
+test('reconcilePublication with confirmedAbsent clears uncertain remote attempt and records audit event', async () => {
+    const { deps, state } = makeDeps(makeTask());
+    let remoteCalled = 0;
+    deps.reconcileRemoteAbsent = async (task) => {
+        remoteCalled += 1;
+        assert.equal(task.id, 1264);
+        return { resolved: true, previousState: 'uncertain' };
+    };
+    const res = await reconcilePublication({ projectId: 10, taskId: 1264, confirmedAbsent: true }, ownerPrincipal, deps);
+    assert.equal(res.state, 'RECONCILED_ABSENT');
+    assert.equal(res.retryAllowed, true);
+    assert.equal(res.remoteResolved, true);
+    assert.equal(remoteCalled, 1);
+    assert.equal(state.events.length, 1);
+});
+
 test('registerUnifiedPublicationTools registers exactly the 4 unified tools', () => {
     const names = [];
     registerUnifiedPublicationTools({

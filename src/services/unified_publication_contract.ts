@@ -45,7 +45,8 @@ export const reconcilePublicationInput = z.object({
     taskId: positiveId,
     attemptId: positiveId.optional(),
     confirmedPermalink: safeHttpsUrl.optional(),
-}).strict();
+    confirmedAbsent: z.boolean().optional(),
+}).strict().refine((v) => !(v.confirmedPermalink && v.confirmedAbsent), 'Provide either confirmedPermalink or confirmedAbsent, not both');
 
 export interface PublicationPackageIdentity {
     projectId: number;
