@@ -1,5 +1,6 @@
 import { isVkPublicationPlatform, vkPublicationAdapterRequired, rejectVkDirectPublication } from '../vk_publication_route_contract';
 import { deliverVkViaRemoteAdapter, isVkRemoteDeliveryReady } from '../vk_remote_delivery.client';
+import { deliverDzenViaRemoteAdapter, isDzenRemoteDeliveryReady } from '../dzen_remote_delivery.client';
 import prisma from '../../db';
 import { Prisma } from '@prisma/client';
 import publisherService from '../publisher.service';
@@ -160,13 +161,30 @@ export async function publishDirect(
             webhook_url: config?.webhook_url as string | undefined
         }, params.text, params.imageUrl, params.title);
     } else if (['zen', 'zen_article', 'dzen'].includes(channel.type)) {
-        const dzenConfig = resolveEffectiveChannelConfig(channel.type, channel.config) as Record<string, unknown> | null;
-        publishedLink = await dzenService.publishPost({
-            channel_id: (dzenConfig?.channel_id || dzenConfig?.vk_id) as string | undefined,
-            cookies: dzenConfig?.cookies as string | undefined,
-            article_editor_url: dzenConfig?.article_editor_url as string | undefined,
-            post_editor_url: dzenConfig?.post_editor_url as string | undefined
-        }, params.text, params.imageUrl, params.title, params.title ? 'article' : 'post');
+        if (isDzenRemoteDeliveryReady(params.projectId, channel.config as Record<string, unknown> | null | undefined)) {
+            const directId = Math.max(1, Date.now() % 1_000_000_000);
+            const result = await deliverDzenViaRemoteAdapter({
+                projectId: params.projectId,
+                taskId: directId,
+                channel: { id: channel.id, type: channel.type, config: (channel.config as Record<string, unknown>) || {} },
+                placement: params.title ? 'article' : 'post',
+                title: params.title,
+                text: params.text,
+                imageUrl: params.imageUrl,
+                idempotencyKey: `direct-dzen-${params.projectId}-${channel.id}-${directId}`,
+            });
+            publishedLink = result.publishedLink;
+            externalId = result.metrics.dzen_object_id;
+            deliveryMethod = result.deliveryMethod;
+        } else {
+            const dzenConfig = resolveEffectiveChannelConfig(channel.type, channel.config) as Record<string, unknown> | null;
+            publishedLink = await dzenService.publishPost({
+                channel_id: (dzenConfig?.channel_id || dzenConfig?.vk_id) as string | undefined,
+                cookies: dzenConfig?.cookies as string | undefined,
+                article_editor_url: dzenConfig?.article_editor_url as string | undefined,
+                post_editor_url: dzenConfig?.post_editor_url as string | undefined
+            }, params.text, params.imageUrl, params.title, params.title ? 'article' : 'post');
+        }
     } else {
         throw new Error(`Direct MCP publication is not supported for channel type '${channel.type}'`);
     }

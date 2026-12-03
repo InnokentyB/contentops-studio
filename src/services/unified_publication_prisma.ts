@@ -2,6 +2,8 @@ import {persistPublicationTrace} from './publication_trace';
 import {publicationRemoteFailureOutcome} from './publication_remote_outcome';
 import prisma from '../db';
 import { isVkRemoteDeliveryReady, deliverVkViaRemoteAdapter, reconcileAbsentVkRemoteTask } from './vk_remote_delivery.client';
+import { isDzenRemoteDeliveryReady, deliverDzenViaRemoteAdapter } from './dzen_remote_delivery.client';
+import { isDzenPublicationPlatform } from './vk_publication_route_contract';
 import { publishDirect } from './mcp_publication/direct_publish';
 import { UNIFIED_APPROVE_COMMAND } from './unified_publication_contract';
 import type { UnifiedDispatchOutcome, UnifiedPublicationDeps, UnifiedTaskRecord } from './unified_publication.service';
@@ -31,6 +33,9 @@ function createDeps(client: Prisma.TransactionClient | typeof prisma): UnifiedPu
             if (!task.channel || !task.channel.is_active) return false;
             if (task.channel.type === 'vk') {
                 return isVkRemoteDeliveryReady(projectId, task.channel.config as Record<string, unknown> | null | undefined);
+            }
+            if (isDzenPublicationPlatform(task.channel.type)) {
+                return isDzenRemoteDeliveryReady(projectId, task.channel.config as Record<string, unknown> | null | undefined);
             }
             return true;
         },
@@ -90,6 +95,33 @@ function createDeps(client: Prisma.TransactionClient | typeof prisma): UnifiedPu
                     return { outcome: 'published', permalink: res.publishedLink,traceId:res.traceId,diagnostic:res.diagnostic };
                 } catch (err: unknown) {
                     return publicationRemoteFailureOutcome(err);
+                }
+            }
+            if (isDzenPublicationPlatform(task.channel.type)) {
+                try {
+                    const rawText = task.draft_text ?? '';
+                    const isPost = task.visual_placement === 'feed' || task.visual_placement === 'post';
+                    const firstLine = rawText.split(/\r?\n/, 1)[0]?.replace(/^#+\s*/, '').trim() ?? '';
+                    const res = await deliverDzenViaRemoteAdapter({
+                        projectId: task.project_id,
+                        taskId: task.id,
+                        channel: {
+                            id: task.channel.id,
+                            type: task.channel.type,
+                            config: (task.channel.config ?? {}) as Record<string, unknown>,
+                        },
+                        placement: isPost ? 'post' : 'article',
+                        title: isPost ? undefined : firstLine,
+                        text: rawText,
+                        imageUrl: task.selected_asset?.file_url,
+                        idempotencyKey,
+                    });
+                    return { outcome: 'published', permalink: res.publishedLink };
+                } catch (err: unknown) {
+                    const msg = err instanceof Error ? err.message : '';
+                    const pre = /^\[DZEN_REMOTE_DELIVERY_FAILED_BEFORE_SUBMIT:([A-Z0-9_]+)\]/.exec(msg);
+                    if (pre) return { outcome: 'failed_before_submit', reason: pre[1], retryAllowed: true };
+                    return { outcome: 'uncertain_after_submit', reason: 'DZEN_PUBLICATION_UNCERTAIN', retryAllowed: false };
                 }
             }
             const direct = await publishDirect({
