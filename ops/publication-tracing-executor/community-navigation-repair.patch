@@ -1,0 +1,76 @@
+diff --git a/docs/tdpd/publication-tracing/NAVIGATION-REPAIR.md b/docs/tdpd/publication-tracing/NAVIGATION-REPAIR.md
+new file mode 100644
+index 00000000..9db17930
+--- /dev/null
++++ b/docs/tdpd/publication-tracing/NAVIGATION-REPAIR.md
+@@ -0,0 +1,11 @@
++# Clip community navigation correction — 2026-12-03
++
++Bounded remediation of the owner-authorized working publication route. Live tracing showed community navigation session_check ending RPD_UI_TIMEOUT after45.242s, before mutation/submit and with109s budget remaining. Earlier Clips inventory navigation completed. This does not prove login expiry or identify a particular resource. Detailed live trace is retained in Planner; no provider payload, cookies or DOM copied.
++
++LOCK/QAR/ARCH/RISK remain the approved tracing/lifecycle boundary: same existing registered executor/browser/account, bounded45s navigation, retained challenge/login checks and visible composer/menu/upload/processing controls; no new authority, arbitrary destination, silent timeout catch, fallback, release/status reset or retry. Correction changes only Clip community navigation's completion criterion from full load to DOMContentLoaded; later native element readiness stays mandatory. Owner authorized production remediation; the single live attempt was exhausted and this patch does not authorize another send. No material public interface or dependency change.
++
++RED: actual adapter.publishClip with a synthetic page and streamed synthetic MP4, Docker networknone, fails with SYNTHETIC_RESOURCE_NEVER_LOADS when DOM is available but unrelated resources never load. Navigation errors, login and challenge scenarios stay fail closed and context cleanup is asserted. No test starts a native browser or calls a provider.
++
++GREEN: same actual adapter scenario progresses only to the synthetic beforeMutation stop with DOMContentLoaded; no upload/submit.28 focused navigation/tracing/runner/media/capability scenarios passed; current provider TypeScript compile passed. A first broad test run failed because image package metadata were unreadable by the non-root test user; fixed with readonly source package.json mount. A second broad run incorrectly selected older image compiled fixtures; rerun with freshly compiled RPD_DIST passed. Neither errored run is GREEN.
++
++Quality gate and immutable runtime build results recorded in the release evidence. No successful live publication or human UAT claimed.
+diff --git a/services/provider-delivery/src/vk-browser-adapter.ts b/services/provider-delivery/src/vk-browser-adapter.ts
+index e62fc509..9376344e 100644
+--- a/services/provider-delivery/src/vk-browser-adapter.ts
++++ b/services/provider-delivery/src/vk-browser-adapter.ts
+@@ -251,7 +251,7 @@ export class VkBrowserDeliveryAdapter implements DeliveryAdapter {
+             const beforeClipIds = await readLatestClipIds(page, ownerId);
+ 
+             hooks.phase?.('session_check');
+-            await page.goto(url, {waitUntil: 'load', timeout: 45000});
++            await page.goto(url, {waitUntil: 'domcontentloaded', timeout: 45000});
+             await page.waitForTimeout(2000);
+             if (await detectChallengeRequired(page)) throw Error('RPD_CHALLENGE_REQUIRED');
+             if (await detectLoginRequired(page)) throw Error('RPD_LOGIN_REQUIRED');
+diff --git a/tests/tdpd/vk-community-navigation.test.cjs b/tests/tdpd/vk-community-navigation.test.cjs
+new file mode 100644
+index 00000000..ed1605b7
+--- /dev/null
++++ b/tests/tdpd/vk-community-navigation.test.cjs
+@@ -0,0 +1,40 @@
++const test=require('node:test'),assert=require('node:assert/strict');
++const {mkdtempSync,rmSync}=require('node:fs');
++require('ts-node/register/transpile-only');
++const {VkBrowserDeliveryAdapter}=require('../../services/provider-delivery/src/vk-browser-adapter.ts');
++
++async function scenario(mode){
++ const root=mkdtempSync('/tmp/vk-navigation-'),originalFetch=global.fetch,previousHosts=process.env.RPD_MEDIA_ALLOWED_HOSTS;
++ process.env.RPD_MEDIA_ALLOWED_HOSTS='pub-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.r2.dev';
++ const bytes=Buffer.alloc(32);bytes.write('ftyp',4);
++ global.fetch=async()=>new Response(bytes,{headers:{'content-type':'video/mp4'}});
++ const calls=[],phases=[];let mutations=0,submits=0,closed=0;
++ const locator={first(){return this;},async isVisible(){return false;},async evaluateAll(){return[];},async innerText(){return mode==='challenge'?'security check':'community';}};
++ const page={url:()=>mode==='login'?'https://vk.com/login':'https://vk.com/club7654321',locator:()=>locator,getByRole:()=>locator,
++  async waitForTimeout(){},async goto(url,options){calls.push({url,...options});
++   if(!url.includes('/clips/')){
++    if(mode==='navigation_failure')throw Error('SYNTHETIC_NAVIGATION_FAILURE');
++    if(options.waitUntil==='load')throw Error('SYNTHETIC_RESOURCE_NEVER_LOADS');
++   }
++  }};
++ const adapter=new VkBrowserDeliveryAdapter(root);
++ adapter.launchContext=async()=>{adapter.context={close:async()=>{closed++;}};return{pages:()=>[page]};};
++ let error;
++ try{
++  await adapter.publishClip({binding:{accountId:'-7654321'},payload:{videoUrl:'https://pub-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.r2.dev/video.mp4',text:'Synthetic fixture'}},
++   {phase:p=>phases.push(p),beforeMutation:async()=>{mutations++;throw Error('SYNTHETIC_STOP_BEFORE_MUTATION');},beforeSubmit:async()=>{submits++;}},new AbortController().signal);
++ }catch(e){error=e.message;}
++ finally{global.fetch=originalFetch;if(previousHosts===undefined)delete process.env.RPD_MEDIA_ALLOWED_HOSTS;else process.env.RPD_MEDIA_ALLOWED_HOSTS=previousHosts;rmSync(root,{recursive:true});}
++ return{error,calls,phases,mutations,submits,closed};
++}
++test('Clip community DOM can become usable while unrelated resources never finish loading',async()=>{
++ const r=await scenario('ready');assert.equal(r.error,'SYNTHETIC_STOP_BEFORE_MUTATION');
++ assert.equal(r.calls.length,2);assert.equal(r.calls[1].waitUntil,'domcontentloaded');assert.equal(r.calls[1].timeout,45000);
++ assert.equal(r.mutations,1);assert.equal(r.submits,0);assert.equal(r.closed,1);assert.ok(r.phases.includes('session_check'));
++});
++test('Navigation failure is never swallowed or converted to mutation permission',async()=>{
++ const r=await scenario('navigation_failure');assert.equal(r.error,'SYNTHETIC_NAVIGATION_FAILURE');assert.equal(r.mutations,0);assert.equal(r.submits,0);assert.equal(r.closed,1);
++});
++for(const [mode,code]of[['login','RPD_LOGIN_REQUIRED'],['challenge','RPD_CHALLENGE_REQUIRED']])test(`${mode} remains fail closed before mutation`,async()=>{
++ const r=await scenario(mode);assert.equal(r.error,code);assert.equal(r.mutations,0);assert.equal(r.submits,0);assert.equal(r.closed,1);
++});
