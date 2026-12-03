@@ -1,6 +1,6 @@
 import {deliveryTraceId,traceEventSchema,boundaryEventSchema,boundedRemoteJson,RemotePublicationError,type PublicationBoundaryEvent} from './publication_trace';
 import {deliveryCode} from './publication_trace_contract';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { resolveEffectiveChannelConfig } from '../utils/channel.utils';
 
 export interface VkRemoteDeliveryConfig {
@@ -173,7 +173,7 @@ export async function deliverVkViaRemoteAdapter(
             installationId: config.installationId,
             taskId,
             attemptId,
-            jobId: randomUUID(),
+            jobId: null,
             workItemId: null,
             generation: 1,
             revision,
