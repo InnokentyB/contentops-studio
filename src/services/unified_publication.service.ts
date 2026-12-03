@@ -41,7 +41,7 @@ export interface UnifiedApprovalEvent {
 }
 
 export interface UnifiedDispatchOutcome {
-    outcome: 'published' | 'failed_before_submit' | 'uncertain_after_submit';
+    outcome: 'published' | 'blocked' | 'failed_before_submit' | 'uncertain_after_submit';
     transport_event?:import('./publication_trace').PublicationBoundaryEvent;
     traceId?:string;
     diagnostic?:import('./publication_trace').DeliveryDiagnostic;

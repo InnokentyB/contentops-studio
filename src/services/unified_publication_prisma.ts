@@ -1,4 +1,5 @@
-import {persistPublicationTrace,RemotePublicationError,safePublicationTraceDetails} from './publication_trace';
+import {persistPublicationTrace} from './publication_trace';
+import {publicationRemoteFailureOutcome} from './publication_remote_outcome';
 import prisma from '../db';
 import { isVkRemoteDeliveryReady, deliverVkViaRemoteAdapter, reconcileAbsentVkRemoteTask } from './vk_remote_delivery.client';
 import { publishDirect } from './mcp_publication/direct_publish';
@@ -87,11 +88,7 @@ function createDeps(client: Prisma.TransactionClient | typeof prisma): UnifiedPu
                     },{onTrace:event=>persistPublicationTrace(client,event)});
                     return { outcome: 'published', permalink: res.publishedLink,traceId:res.traceId,diagnostic:res.diagnostic };
                 } catch (err: unknown) {
-                    const telemetry=err instanceof RemotePublicationError?{traceId:err.traceId,...(err.diagnostic?{diagnostic:err.diagnostic}:{}),...safePublicationTraceDetails(err)}:{};
-                    const msg = err instanceof Error ? err.message : '';
-                    const pre = /^\[VK_REMOTE_DELIVERY_FAILED_BEFORE_SUBMIT:([A-Z0-9_]+)\]/.exec(msg);
-                    if (pre) return { outcome: 'failed_before_submit', reason: pre[1], retryAllowed: true,...telemetry };
-                    return { outcome: 'uncertain_after_submit', reason: 'VK_PUBLICATION_UNCERTAIN', retryAllowed: false,...telemetry };
+                    return publicationRemoteFailureOutcome(err);
                 }
             }
             const direct = await publishDirect({
