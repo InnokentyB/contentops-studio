@@ -99,7 +99,10 @@ test('deliverVkViaRemoteAdapter sends canonical planner-delivery/1 packet and pa
     assert.equal(payload.text, 'Тестовый пост из Planner');
     assert.equal(payload.imageUrl, 'https://cdn.example.com/card.png');
 
-    assert.deepEqual(result, {
+    const {traceId,diagnostic,...legacyResult}=result;
+    assert.match(traceId??'',/^[a-f0-9]{32}$/);
+    assert.equal(diagnostic,undefined);
+    assert.deepEqual(legacyResult, {
         adapter: 'vk',
         deliveryMethod: 'vk_remote_adapter',
         publishedLink: 'https://vk.com/wall-240051152_42',

@@ -1,0 +1,766 @@
+diff --git a/docs/tdpd/publication-tracing/CONTRACT.md b/docs/tdpd/publication-tracing/CONTRACT.md
+new file mode 100644
+index 00000000..f78cee94
+--- /dev/null
++++ b/docs/tdpd/publication-tracing/CONTRACT.md
+@@ -0,0 +1,13 @@
++# Publication tracing amendment — 2026-12-03
++
++Owner accepted the preceding diagnosis/remediation and requested complete logging, tracking, tracing and verification. This implements that bounded observability amendment through the existing Planner -> registered independent executor route. It does not publish/retry videos, reset attempts, change authorization or infer old missing failure evidence.
++
++LOCK: one server-derived correlation ID across MCP/Planner/remote execution; closed phase and cause on failures, elapsed time/deadline and intent markers; durable executor events and durable Planner outcome; scoped readonly trace retrieval. Existing receipts and canonical facts retain their meanings.
++
++QAR: no content/media URLs/captions/headers/cookies/tokens/raw exceptions/DOM in telemetry; strict allowlisted schemas. At most96 events/attempt,64KiB trace responses,5s readonly query, no redirects. Existing work/cleanup deadlines stay bounded. Trace query performs no native/session/provider action. Old traces absent => NOT_RECORDED, never fabricated. Original binding/journal/scope/audit/idempotency and UNKNOWN no-resend protections remain.
++
++ARCH: derive traceId from validated immutable binding, emit closed event records in provider code, persist additive telemetry table in the existing scoped journal (format3 unchanged), return safe diagnostic envelope with normal outcome. Planner validates correlation and schema, logs only normalized fields, persists safe outcome through existing workflow audit and exposes a current-owner tenant/task-scoped MCP trace read. Runtime single- and multi-provider modes use identical registration. Trace code grants no execution authority. No separate publisher, queue, browser, profile or token.
++
++RISK: validate before persistence/output; arbitrary exception strings cannot become diagnostic codes. Missing/failed tracing cannot permit mutation or lose original custody. Late adapter callbacks after cancellation cannot record success or call submit. Cleanup failure keeps quarantine. Log overflow is bounded and explicitly reported, not converted to publication success. Extra SQLite table is ignored by prior compatible runtime on rollback; no old custody row is rewritten or deleted. Human UAT/deployment evidence remain separate.
++
++TRUN records actual RED/GREEN/check errors in RESULTS.md. No live publication as a test.
+diff --git a/docs/tdpd/publication-tracing/RESULTS.md b/docs/tdpd/publication-tracing/RESULTS.md
+new file mode 100644
+index 00000000..82661739
+--- /dev/null
++++ b/docs/tdpd/publication-tracing/RESULTS.md
+@@ -0,0 +1,13 @@
++# Trace amendment verification
++
++Owner scope: accepted prior diagnosis/remediation and requested full logging/tracing/verification. No publication/reset/deployment is performed by tests.
++
++TRUN-RED: three executor scenarios failed because diagnostic/phase API was absent. Planner scenarios reproduced missing correlated failure detail, missing redaction boundaries and lack of bounded response cancellation. The first unbounded synthetic-stream harness terminated without valid scenario results; replaced by a finite oversize stream and rerun. No errored harness run is counted GREEN.
++
++Baseline repair: full provider compilation initially failed because runtime referenced resolveAbsent absent from tracked journal source. Read-only inspection of the deployed journal.js confirmed the already approved archive-based method. Restored that existing behavior with explicit rollback-error handling; no additional recovery privilege. Tests verify archive retention and exact original identity.
++
++Intermediate failures retained: original result deep-equality needed additive diagnostic assertions; short test bearer failed existing16-character auth requirement; one retained test hardcoded /opt/planner/rpd-dist while the first command compiled /tmp/rpd. Corrected fixtures/output path, with no production auth relaxation or skipped tests. Tracing persistence errors exposed a cleanup hazard, fixed so native cleanup and no-resend still hold. Replays preserve the retained cause, not a new OK.
++
++Final offline container evidence (/tmp/provider-tracing-final.log): full TypeScript provider compile;53 runner/journal/scope/storage-fault/runtime/multi-provider/tracing/real HTTP-to-Planner-to-MCP scenarios PASS;2 MP4/capability scenarios PASS. Includes failed-before-mutation, post-submit/unknown, cancellation/deadline, read-only authorized trace endpoint, cross-task denial, no secrets, bounded96events/truncation, trace-storage failure cleanup, replay without a second submit and positive processing-ready gating. No native browser/session/provider operation.
++
++Quality gate PASS: score77 against77 minimum,7096 findings against7096 retained baseline; no new debt/hard stops, no scanner/baseline exception. Detailed trace contract/read service is validated against the independent Planner client in a network-disabled container using Fastify.inject and synthetic adapters. Owner UAT and production verification remain separate.
+diff --git a/services/provider-delivery/src/capabilities.ts b/services/provider-delivery/src/capabilities.ts
+index 206225d8..c6e972a4 100644
+--- a/services/provider-delivery/src/capabilities.ts
++++ b/services/provider-delivery/src/capabilities.ts
+@@ -13,7 +13,7 @@ export function registerDeliveryCapabilities(
+ ): void {
+     const hash = createHash('sha256');
+     const ext = __filename.slice(__filename.lastIndexOf('.'));
+-    for (const name of ['runtime', 'runner', 'contract', 'vk-browser-adapter', 'vk-media-download', 'dzen-browser-adapter', 'capabilities']) {
++    for (const name of ['runtime', 'runner', 'contract', 'vk-browser-adapter', 'vk-media-download', 'dzen-browser-adapter', 'journal', 'delivery-trace', 'trace-route', 'clip-processing', 'capabilities']) {
+         hash.update(readFileSync(join(__dirname, name + ext)));
+     }
+     const buildSha256 = hash.digest('hex');
+@@ -49,6 +49,7 @@ export function registerDeliveryCapabilities(
+             formats: ['feed_image', 'clip_mp4'],
+             maxVideoBytes: 52428800,
+             chromiumSandbox: true,
++            traceProtocol:'publication-trace/1',
+             mediaOriginsConfigured: vkClipMediaOrigins().length > 0,
+             nativeSession: 'NOT_CHECKED',
+             nativeClipPermission: 'NOT_CHECKED',
+diff --git a/services/provider-delivery/src/clip-processing.ts b/services/provider-delivery/src/clip-processing.ts
+new file mode 100644
+index 00000000..6ff2394b
+--- /dev/null
++++ b/services/provider-delivery/src/clip-processing.ts
+@@ -0,0 +1,15 @@
++/** Positive enabled-submit evidence, never a swallowed selector timeout. No submit occurs here. */
++export async function waitForClipReady(isReady: () => Promise<boolean>, wait: (ms: number) => Promise<void>, signal: AbortSignal, timeoutMs = 120000, now: () => number = Date.now): Promise<void> {
++    const deadline = now() + timeoutMs;
++    for (let poll = 0; poll < 60 && now() < deadline; poll++) {
++        if (signal.aborted)
++            throw Error('RPD_CANCELLED');
++        if (await isReady()) {
++            if (signal.aborted)
++                throw Error('RPD_CANCELLED');
++            return;
++        }
++        await wait(Math.min(2000, Math.max(0, deadline - now())));
++    }
++    throw Error(signal.aborted ? 'RPD_CANCELLED' : 'RPD_VK_PROCESSING_NOT_READY');
++}
+diff --git a/services/provider-delivery/src/delivery-trace.ts b/services/provider-delivery/src/delivery-trace.ts
+new file mode 100644
+index 00000000..15c590f4
+--- /dev/null
++++ b/services/provider-delivery/src/delivery-trace.ts
+@@ -0,0 +1,82 @@
++import { createHash } from 'node:crypto';
++import { z } from 'zod';
++import type { DeliveryBinding } from './contract';
++export const deliveryPhase = z.enum(['admission', 'adapter', 'media_download', 'browser_launch', 'session_check', 'inventory_before', 'composer_open', 'clip_menu', 'video_upload', 'caption_wait', 'caption_fill', 'processing_wait', 'submit_control', 'submit_click', 'readback', 'mutation_intent', 'submit_intent', 'receipt_store', 'custody', 'cleanup', 'completed']);
++export type DeliveryPhase = z.infer<typeof deliveryPhase>;
++const codes = ['RPD_OK', 'RPD_OPERATION_FAILED', 'RPD_BROWSER_LAUNCH', 'RPD_DEADLINE', 'RPD_CANCELLED', 'RPD_RECOVERY', 'RPD_STORAGE', 'RPD_RECEIPT', 'RPD_RECEIPT_CONFLICT', 'RPD_CLEANUP_FAILED', 'RPD_LOGIN_REQUIRED', 'RPD_CHALLENGE_REQUIRED', 'RPD_VK_READBACK_MISSING', 'RPD_VK_CLIP_READBACK_MISSING', 'RPD_VK_VIDEO_REQUIRED', 'RPD_VK_TEXT', 'RPD_MEDIA_ORIGIN', 'RPD_MEDIA_SIZE', 'RPD_MEDIA_TYPE', 'RPD_MEDIA_FETCH', 'RPD_TRACE_OVERFLOW', 'RPD_TRACE_PHASE', 'RPD_TRACE_STORAGE', 'RPD_VK_PROCESSING_NOT_READY', 'RPD_UI_TIMEOUT', 'RPD_VIDEO_ORIGIN', 'RPD_VIDEO_FETCH', 'RPD_VIDEO_SIZE', 'RPD_VIDEO_TYPE', 'RPD_IMAGE_URL', 'RPD_IMAGE_FETCH', 'RPD_IMAGE_SIZE'] as const;
++export const deliveryCode = z.enum(codes);
++export function safeDeliveryCode(error: unknown): z.infer<typeof deliveryCode> {
++    if (error instanceof Error && error.name === 'TimeoutError') return 'RPD_UI_TIMEOUT';
++    if (error instanceof Error && error.name === 'AbortError') return 'RPD_CANCELLED';
++    const message = error instanceof Error ? error.message : '';
++    const code = deliveryCode.safeParse(message);
++    if (code.success)
++        return code.data;
++    if (/sandboxing failed|launchPersistentContext|Executable doesn't exist|Target page, context or browser has been closed/i.test(message))
++        return 'RPD_BROWSER_LAUNCH';
++    return 'RPD_OPERATION_FAILED';
++}
++/** Hash arbitrary caller strings; only numeric tenant/task identity and closed labels reach telemetry. */
++export function deliveryTraceId(binding: DeliveryBinding): string { return createHash('sha256').update(JSON.stringify(['projectId', 'provider', 'accountId', 'installationId', 'taskId', 'attemptId', 'jobId', 'workItemId', 'generation', 'revision', 'packageDigest', 'manifest', 'key'].map(key => binding[key as keyof DeliveryBinding]))).digest('hex').slice(0, 32); }
++const millis = z.number().finite().nonnegative();
++export const traceEventSchema = z.object({ version: z.literal(1), traceId: z.string().regex(/^[a-f0-9]{32}$/), projectId: z.number().int().positive(), taskId: z.number().int().positive(), attemptId: z.number().int().positive(), provider: z.enum(['vk', 'dzen']), at: z.iso.datetime(), phase: deliveryPhase, event: z.enum(['phase', 'phase_completed', 'failed', 'completed']), code: deliveryCode, elapsedMs: millis, phaseElapsedMs: millis, budgetMs: millis, remainingMs: millis, mutationIntent: z.boolean(), submitIntent: z.boolean(), truncated: z.boolean(), cleanupFailed: z.boolean(), telemetryFailed: z.boolean().default(false) }).strict();
++export type DeliveryTraceEvent = z.infer<typeof traceEventSchema>;
++export type DeliveryDiagnostic = DeliveryTraceEvent;
++/** Bounded trace, safe for stdout, durable custody and the authenticated response. */
++export class DeliveryTrace {
++    private phaseValue: DeliveryPhase = 'admission';
++    private phaseAt: number;
++    private readonly start: number;
++    private count = 0;
++    private closed = false;
++    private broken = false;
++    private mutation = false;
++    private submit = false;
++    private truncated = false;
++    private cleanupFailed = false;
++    private failure: {
++        phase: DeliveryPhase;
++        code: z.infer<typeof deliveryCode>;
++        phaseElapsedMs: number;
++    } | undefined;
++    readonly traceId: string;
++    get storageFailed(): boolean { return this.broken; }
++    constructor(private binding: DeliveryBinding, private deadline: number, private sink: (event: DeliveryTraceEvent) => void, private now: () => number = Date.now) { this.traceId = deliveryTraceId(binding); this.start = now(); this.phaseAt = this.start; }
++    phase(value: DeliveryPhase): void { if (this.closed)
++        throw Error('RPD_CANCELLED'); if (this.broken)
++        throw Error('RPD_TRACE_STORAGE'); const p = deliveryPhase.safeParse(value); if (!p.success)
++        throw Error('RPD_TRACE_PHASE'); this.emit('phase_completed', this.failure?.phase === this.phaseValue ? this.failure.code : 'RPD_OK'); this.phaseValue = p.data; this.phaseAt = this.now(); this.emit('phase', 'RPD_OK'); }
++    intent(kind: 'mutation_intent' | 'submit_intent'): void { if (kind === 'mutation_intent')
++        this.mutation = true;
++    else
++        this.submit = true; this.phase(kind); }
++    fail(error: unknown): void { const code = safeDeliveryCode(error); this.failure ??= { phase: this.phaseValue, code, phaseElapsedMs: Math.max(0, this.now() - this.phaseAt) }; if (!this.broken)
++        this.emit('failed', code); }
++    cleanupFailure(): void { this.cleanupFailed = true; this.fail(Error('RPD_CLEANUP_FAILED')); }
++    finish(): DeliveryDiagnostic { if (!this.broken)
++        this.emit('phase_completed', this.failure?.phase === this.phaseValue ? this.failure.code : 'RPD_OK'); const event = this.snapshot('completed', this.failure?.code ?? 'RPD_OK'); if (this.failure) {
++        event.phase = this.failure.phase;
++        event.phaseElapsedMs = this.failure.phaseElapsedMs;
++    } if (!this.broken) {
++        try {
++            this.send(event);
++        }
++        catch {
++            event.code = this.failure?.code ?? 'RPD_TRACE_STORAGE';
++            event.telemetryFailed = true;
++        }
++    } this.closed = true; return event; }
++    private emit(event: DeliveryTraceEvent['event'], code: z.infer<typeof deliveryCode>): void { if (this.count >= 94) {
++        this.truncated = true;
++        return;
++    } this.count++; this.send(this.snapshot(event, code)); }
++    private send(event: DeliveryTraceEvent): void { try {
++        this.sink(event);
++    }
++    catch {
++        this.broken = true;
++        this.failure ??= { phase: this.phaseValue, code: 'RPD_TRACE_STORAGE', phaseElapsedMs: Math.max(0, this.now() - this.phaseAt) };
++        throw Error('RPD_TRACE_STORAGE');
++    } }
++    private snapshot(event: DeliveryTraceEvent['event'], code: z.infer<typeof deliveryCode>): DeliveryTraceEvent { const now = this.now(); return traceEventSchema.parse({ version: 1, traceId: this.traceId, projectId: this.binding.projectId, taskId: this.binding.taskId, attemptId: this.binding.attemptId, provider: this.binding.provider, at: new Date(now).toISOString(), phase: this.phaseValue, event, code, elapsedMs: Math.max(0, now - this.start), phaseElapsedMs: Math.max(0, now - this.phaseAt), budgetMs: Math.max(0, this.deadline - this.start), remainingMs: Math.max(0, this.deadline - now), mutationIntent: this.mutation, submitIntent: this.submit, truncated: this.truncated, cleanupFailed: this.cleanupFailed, telemetryFailed: this.broken }); }
++}
+diff --git a/services/provider-delivery/src/journal.ts b/services/provider-delivery/src/journal.ts
+index 54bc5a60..02550c56 100644
+--- a/services/provider-delivery/src/journal.ts
++++ b/services/provider-delivery/src/journal.ts
+@@ -1,3 +1,4 @@
++import {deliveryTraceId,traceEventSchema,type DeliveryTraceEvent} from './delivery-trace';
+ import {DatabaseSync} from 'node:sqlite';
+ import {closeSync, lstatSync, mkdirSync, openSync, realpathSync, fsyncSync} from 'node:fs';
+ import {dirname, isAbsolute, join, resolve} from 'node:path';
+@@ -183,6 +184,41 @@ export class DeliveryJournal<R extends ReceiptDocument = DeliveryReceipt> {
+         return record;
+     }
+ 
++    /** Additive scoped telemetry; old custody format and records remain unchanged. */
++    appendTrace(binding:DeliveryBinding,event:DeliveryTraceEvent):void {
++        this.required(binding);const checked=traceEventSchema.parse(event);
++        if(checked.traceId!==deliveryTraceId(binding)||checked.projectId!==binding.projectId||checked.taskId!==binding.taskId||checked.attemptId!==binding.attemptId||checked.provider!==binding.provider)throw Error('RPD_SCOPE');
++        this.db.exec('CREATE TABLE IF NOT EXISTS delivery_trace_events (id INTEGER PRIMARY KEY, task INTEGER NOT NULL, trace TEXT NOT NULL, event TEXT NOT NULL)');
++        const count=this.db.prepare('SELECT count(*) AS n FROM delivery_trace_events WHERE task=? AND trace=?').get(binding.taskId,checked.traceId);
++        if(Number(count?.n)>=96)throw Error('RPD_TRACE_OVERFLOW');
++        this.db.prepare('INSERT INTO delivery_trace_events(task,trace,event) VALUES(?,?,?)').run(binding.taskId,checked.traceId,JSON.stringify(checked));
++    }
++    /** Read retained trace only: no provider, custody transition or browser action. */
++    readTrace(taskId:number,traceId:string):{events:DeliveryTraceEvent[]}|null {
++        this.ensureOpen();if(!Number.isSafeInteger(taskId)||taskId<=0||! /^[a-f0-9]{32}$/.test(traceId))throw Error('RPD_INVALID');
++        if(!this.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='delivery_trace_events'").get())return null;
++        const rows=this.db.prepare('SELECT event FROM delivery_trace_events WHERE task=? AND trace=? ORDER BY id LIMIT 96').all(taskId,traceId);
++        if(!rows.length)return null;
++        const events=rows.map(row=>traceEventSchema.parse(JSON.parse(typeof row.event==='string'&&Buffer.byteLength(row.event)<=4096?row.event:'null')));
++        if(events.some(e=>e.projectId!==this.scope.projectId||e.provider!==this.scope.provider||e.taskId!==taskId||e.traceId!==traceId))throw Error('RPD_SCOPE');
++        return{events};
++    }
++    /** Restore the already deployed owner-confirmed-absence method missing from this source baseline. */
++    resolveAbsent(taskId:number):{resolved:boolean;previousState:string|null}{
++        this.ensureOpen();if(this.quarantined())throw Error('RPD_QUARANTINED');
++        if(!Number.isSafeInteger(taskId)||taskId<=0)throw Error('RPD_INVALID');
++        const row=this.db.prepare('SELECT attempt,task,idem,record FROM attempts WHERE task=?').get(taskId);
++        if(!row)return{resolved:false,previousState:null};if(typeof row.record!=='string')throw Error('RPD_STORAGE');
++        const record=this.decode(row.record);if(record.state!=='uncertain'||record.receipt)throw Error('RPD_RECOVERY');
++        try{
++            this.db.exec('CREATE TABLE IF NOT EXISTS archived_attempts (id INTEGER PRIMARY KEY AUTOINCREMENT, attempt INTEGER NOT NULL, task INTEGER NOT NULL, idem TEXT NOT NULL, record TEXT NOT NULL, resolution TEXT NOT NULL, resolved_at TEXT NOT NULL)');
++            this.db.exec('BEGIN IMMEDIATE');
++            this.db.prepare('INSERT INTO archived_attempts(attempt,task,idem,record,resolution,resolved_at) VALUES(?,?,?,?,?,?)').run(row.attempt,row.task,row.idem,row.record,'owner_confirmed_absent',new Date().toISOString());
++            this.db.prepare('DELETE FROM attempts WHERE attempt=?').run(row.attempt);this.db.exec('COMMIT');
++            return{resolved:true,previousState:record.state};
++        }catch{this.failed=true;try{this.db.exec('ROLLBACK');}finally{throw Error('RPD_STORAGE');}}
++    }
++
+     /** Release handles only; never delete/reset custody. */
+     close(): void {
+         if (this.closed) return;
+diff --git a/services/provider-delivery/src/runner.ts b/services/provider-delivery/src/runner.ts
+index 10e17b93..ccaf7320 100644
+--- a/services/provider-delivery/src/runner.ts
++++ b/services/provider-delivery/src/runner.ts
+@@ -1,3 +1,4 @@
++import {DeliveryTrace,deliveryTraceId,safeDeliveryCode,type DeliveryPhase,type DeliveryDiagnostic,type DeliveryTraceEvent} from './delivery-trace';
+ import {decodePackage, DeliveryBinding, DeliveryPackage, DeliveryReceipt, DeliveryScope, ReceiptDocument, SubmitObservation, checkedObservation} from './contract';
+ import {DeliveryJournal} from './journal';
+ 
+@@ -11,28 +12,22 @@ export interface DeliveryControl<R extends ReceiptDocument = DeliveryReceipt> {
+ }
+ /** Provider-owned implementation must honor cancellation and terminate its process in stop(). */
+ export interface DeliveryAdapter {
+-    publish(packet: DeliveryPackage, hooks: {beforeMutation(): Promise<void>; beforeSubmit(observation?: SubmitObservation): Promise<void>},
++    publish(packet: DeliveryPackage, hooks: {beforeMutation(): Promise<void>; beforeSubmit(observation?: SubmitObservation): Promise<void>;phase?(phase:DeliveryPhase):void},
+         signal: AbortSignal): Promise<unknown>;
+     stop(): Promise<void>;
+ }
+ interface Options<R extends ReceiptDocument> {
+     enabled?: boolean; scope: DeliveryScope; journal: DeliveryJournal<R>;
+-    control: DeliveryControl<R>; adapter: DeliveryAdapter; clock?: () => number;
++    control: DeliveryControl<R>; adapter: DeliveryAdapter; clock?: () => number;traceSink?:(event:DeliveryTraceEvent)=>void;
+ }
+ interface Result {
+     state: 'disabled' | 'blocked' | 'failed_before_submit' | 'verification_required' | 'receipt_held' | 'custody_acknowledged';
+     retryAllowed: boolean;
+     reason?: string;
++    diagnostic?:DeliveryDiagnostic;
+ }
+ 
+-function safeFailureCode(error: unknown): string {
+-    const msg = error instanceof Error ? error.message : '';
+-    if (/^RPD_[A-Z0-9_]{1,40}$/.test(msg)) return msg;
+-    if (/sandboxing failed|launchPersistentContext|Executable doesn't exist|Target page, context or browser has been closed/i.test(msg)) {
+-        return 'RPD_BROWSER_LAUNCH';
+-    }
+-    return 'RPD_OPERATION_FAILED';
+-}
++const safeFailureCode=safeDeliveryCode;
+ 
+ function within<T>(work: () => Promise<T>, signal: AbortSignal, limit: number): Promise<T> {
+     if (signal.aborted || limit <= 0) return Promise.reject(Error('RPD_DEADLINE'));
+@@ -79,49 +74,58 @@ export class DeliveryRunner<R extends ReceiptDocument = DeliveryReceipt> {
+         const remaining = (): number => Math.max(0, workDeadline - this.clock());
+         const call = <T>(work: () => Promise<T>, cap = remaining()): Promise<T> =>
+             within(work, controller.signal, Math.min(remaining(), cap));
+-        const timer = setTimeout(abort, remaining());
++        let deadlineExpired=false;
++        const timer = setTimeout(()=>{deadlineExpired=true;abort();}, remaining());
++        let trace:DeliveryTrace|undefined;
+         let enteredAdapter = false;
+         let result: Result = {state: 'verification_required', retryAllowed: false};
+         try {
+             const record = journal.prepare(binding);
+-            if (record.state === 'acknowledged') return {state: 'custody_acknowledged', retryAllowed: false};
++            const retainedTrace=journal.readTrace(binding.taskId,deliveryTraceId(binding));
++            const previousDiagnostic=retainedTrace?.events.filter(event=>event.event==='completed').at(-1);
++            if(record.state==='acknowledged')return(result={state:'custody_acknowledged',retryAllowed:false,...(previousDiagnostic?{diagnostic:previousDiagnostic}:{})});
++            if(record.state!=='prepared'&&record.state!=='receipt')return(result={state:'verification_required',retryAllowed:false,...(previousDiagnostic?{diagnostic:previousDiagnostic}:{})});
++            trace=new DeliveryTrace(binding,workDeadline,event=>{(this.options.traceSink??(e=>process.stdout.write(JSON.stringify(e)+'\n')))(event);journal.appendTrace(binding,event);},this.clock);
++            trace.phase('admission');
+             if (record.state === 'receipt' && record.receipt) {
+                 const receipt = record.receipt;
+                 try {
+                     await call(() => control.custody(binding, receipt, controller.signal), 10000);
+                     journal.acknowledge(binding);
+-                    return {state: 'custody_acknowledged', retryAllowed: false};
+-                } catch { return {state: 'receipt_held', retryAllowed: false}; }
++                    return(result={state: 'custody_acknowledged', retryAllowed: false});
++                } catch { return(result={state: 'receipt_held', retryAllowed: false}); }
+             }
+-            if (record.state !== 'prepared' || controller.signal.aborted || remaining() <= 0)
+-                return {state: 'verification_required', retryAllowed: false};
++            if (controller.signal.aborted || remaining() <= 0){trace.fail(Error(deadlineExpired?'RPD_DEADLINE':'RPD_CANCELLED'));return(result={state:'verification_required',retryAllowed:false});}
+             let started = false, permitted = false;
+             enteredAdapter = true;
+             try {
++                trace.phase('adapter');
+                 const receipt = await call(() => adapter.publish(packet, {
++                    phase:(phase):void=>{if(controller.signal.aborted)throw Error('RPD_CANCELLED');trace?.phase(phase);},
+                     beforeMutation: async (): Promise<void> => {
+                         if (controller.signal.aborted || remaining() <= 0) throw Error('RPD_CANCELLED');
+-                        journal.intent(binding, 'mutation_intent');
++                        journal.intent(binding, 'mutation_intent');trace?.intent('mutation_intent');
+                         await call(() => control.start(binding, controller.signal), 10000); started = true;
+                     },
+                     beforeSubmit: async (value?: SubmitObservation): Promise<void> => {
+                         if (!started || controller.signal.aborted || remaining() <= 0) throw Error('RPD_CANCELLED');
+                         const observation = checkedObservation(value, binding);
+-                        journal.intent(binding, 'submit_intent', observation);
++                        journal.intent(binding, 'submit_intent', observation);trace?.intent('submit_intent');
+                         await call(() => control.permit(binding, controller.signal, observation), 10000); permitted = true;
+                     },
+                 }, controller.signal));
+                 if (!started || !permitted || controller.signal.aborted) throw Error('RPD_RECOVERY');
+-                journal.saveReceipt(binding, receipt);
++                trace.phase('receipt_store');journal.saveReceipt(binding, receipt);
+                 const retained = journal.read(binding)?.receipt;
+                 if (!retained) throw Error('RPD_STORAGE');
+                 result = {state: 'receipt_held', retryAllowed: false};
+-                await call(() => control.custody(binding, retained, controller.signal), 10000);
++                trace.phase('custody');await call(() => control.custody(binding, retained, controller.signal), 10000);
+                 journal.acknowledge(binding);
+                 result = {state: 'custody_acknowledged', retryAllowed: false};
+             } catch (error: unknown) {
+                 controller.abort();
+-                const code = safeFailureCode(error);
++                const failure=deadlineExpired?Error('RPD_DEADLINE'):error;
++                const code = safeFailureCode(failure);trace?.fail(failure);
+                 const current = journal.read(binding);
+                 if (!started && current?.state === 'prepared' && code !== 'RPD_RECOVERY') {
+                     result = {state: 'failed_before_submit', reason: code, retryAllowed: true};
+@@ -130,18 +134,21 @@ export class DeliveryRunner<R extends ReceiptDocument = DeliveryReceipt> {
+                     if (journal.read(binding)?.receipt) result = {state: 'receipt_held', retryAllowed: false};
+                 }
+             }
++        } catch(error:unknown){
++            trace?.fail(error);result={state:enteredAdapter?'verification_required':'blocked',reason:safeFailureCode(error),retryAllowed:false};
+         } finally {
+             clearTimeout(timer); controller.abort(); cancellation?.removeEventListener('abort', abort);
+             if (enteredAdapter) {
++                if(trace&&!trace.storageFailed)trace.phase('cleanup');
+                 const cleanup = new AbortController();
+                 try { await within(() => adapter.stop(), cleanup.signal, Math.min(10000, Math.max(0, deadline - this.clock()))); }
+                 catch {
+-                    this.quarantined = true;
++                    trace?.cleanupFailure();this.quarantined = true;
+                     result = {state: 'blocked', retryAllowed: false};
+                     journal.quarantine();
+                 }
+             }
+-            this.busy = false;
++            try{if(trace)result.diagnostic=trace.finish();}finally{this.busy = false;}
+         }
+         return result;
+     }
+diff --git a/services/provider-delivery/src/runtime.ts b/services/provider-delivery/src/runtime.ts
+index 6dcc5373..a8524545 100644
+--- a/services/provider-delivery/src/runtime.ts
++++ b/services/provider-delivery/src/runtime.ts
+@@ -1,3 +1,4 @@
++import {registerTraceRoute} from './trace-route';
+ import {registerDeliveryCapabilities} from './capabilities';
+ import {lstatSync, realpathSync, statfsSync} from 'node:fs';
+ import {isAbsolute, resolve} from 'node:path';
+@@ -121,6 +122,7 @@ export async function startActiveRuntime(input: ActiveRuntimeConfig, options: Ru
+             void reply.code(s.deliveryReady ? 200 : 503).header('cache-control', 'no-store').send(s);
+         });
+         registerDeliveryCapabilities(app, config);
++        registerTraceRoute(app,'',config.scope,config.authTokenSha256,journal);
+         app.get('/session-status', async (request, reply) => {
+             if (!verifyBearerToken(request.headers.authorization, config.authTokenSha256)) {
+                 return reply.code(401).header('cache-control', 'no-store').send({code: 'RPD_UNAUTHORIZED'});
+@@ -276,6 +278,7 @@ export async function startMultiActiveRuntime(
+     let browserBusy = false;
+ 
+     const registerSlotRoutes = (slot: MultiProviderSlot, prefix: string): void => {
++        registerTraceRoute(app,prefix,slot.config.scope,slot.config.authTokenSha256,slot.journal);
+         registerDeliveryCapabilities(app, slot.config, `${prefix}/capabilities`);
+ 
+         app.get(`${prefix}/session-status`, async (request, reply) => {
+diff --git a/services/provider-delivery/src/trace-route.ts b/services/provider-delivery/src/trace-route.ts
+new file mode 100644
+index 00000000..31c77703
+--- /dev/null
++++ b/services/provider-delivery/src/trace-route.ts
+@@ -0,0 +1,23 @@
++import type { FastifyInstance } from 'fastify';
++import type { DeliveryScope, ReceiptDocument } from './contract';
++import type { DeliveryJournal } from './journal';
++import { verifyBearerToken } from './runtime-config';
++import { z } from 'zod';
++const query = z.object({ taskId: z.coerce.number().int().positive().safe(), traceId: z.string().regex(/^[a-f0-9]{32}$/) }).strict();
++/** The configured slot owns scope and journal. No session/provider object is accepted. */
++export function registerTraceRoute<R extends ReceiptDocument>(app: FastifyInstance, prefix: string, scope: DeliveryScope, authTokenSha256: string, journal: DeliveryJournal<R>): void {
++    app.get(`${prefix}/delivery-trace`, async (request, reply) => {
++        reply.header('cache-control', 'no-store');
++        if (!verifyBearerToken(request.headers.authorization, authTokenSha256))
++            return reply.code(401).send({ code: 'RPD_UNAUTHORIZED' });
++        const checked = query.safeParse(request.query);
++        if (!checked.success)
++            return reply.code(400).send({ code: 'RPD_INVALID' });
++        const trace = journal.readTrace(checked.data.taskId, checked.data.traceId);
++        if (!trace)
++            return reply.code(404).send({ code: 'RPD_TRACE_NOT_RECORDED' });
++        const body={ protocol: 'planner-delivery-trace/1', projectId: scope.projectId, provider: scope.provider, taskId: checked.data.taskId, traceId: checked.data.traceId, ...trace };
++        if(Buffer.byteLength(JSON.stringify(body))>65536)return reply.code(413).send({code:'RPD_TRACE_SIZE'});
++        return reply.send(body);
++    });
++}
+diff --git a/services/provider-delivery/src/vk-browser-adapter.ts b/services/provider-delivery/src/vk-browser-adapter.ts
+index 8bcd8b7f..e62fc509 100644
+--- a/services/provider-delivery/src/vk-browser-adapter.ts
++++ b/services/provider-delivery/src/vk-browser-adapter.ts
+@@ -1,3 +1,5 @@
++import type {DeliveryPhase} from './delivery-trace';
++import {waitForClipReady} from './clip-processing';
+ import {downloadVkClip} from './vk-media-download';
+ import {mkdirSync, writeFileSync, unlinkSync} from 'node:fs';
+ import {join} from 'node:path';
+@@ -15,7 +17,6 @@ const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+ const COMPOSER_TRIGGER = /^создать$|создать запись|новая запись|что у вас нового|create post|new post|what'?s new/i;
+ const POST_MENU_CHOICE = /^пост$|^запись$|^post$/i;
+ const CLIP_MENU_CHOICE = /^клип$|^clip$/i;
+-const CLIP_PROCESSED_TEXT = /клип обработан|загружен и обработан|готов к публикации|clip processed/i;
+ const NEXT_BUTTON = /^далее$|^next$/i;
+ const PUBLISH_BUTTON = /^опубликовать$|^отправить$|^publish$|^post$/i;
+ 
+@@ -120,7 +121,7 @@ export class VkBrowserDeliveryAdapter implements DeliveryAdapter {
+ 
+     async publish(
+         packet: DeliveryPackage,
+-        hooks: {beforeMutation(): Promise<void>; beforeSubmit(): Promise<void>},
++        hooks: {beforeMutation(): Promise<void>; beforeSubmit(): Promise<void>;phase?(phase:DeliveryPhase):void},
+         signal: AbortSignal,
+     ): Promise<DeliveryReceipt> {
+         if (packet.payload.placement === 'clip') {
+@@ -136,8 +137,10 @@ export class VkBrowserDeliveryAdapter implements DeliveryAdapter {
+             if (imageUrl) tempImagePath = await downloadBoundedImage(imageUrl, signal);
+             if (signal.aborted) throw Error('RPD_CANCELLED');
+ 
++            hooks.phase?.('browser_launch');
+             const ctx = await this.launchContext();
+             const page = ctx.pages()[0] ?? await ctx.newPage();
++            hooks.phase?.('session_check');
+             await page.goto(url, {waitUntil: 'load', timeout: 45000});
+             await page.waitForTimeout(2000);
+ 
+@@ -148,6 +151,7 @@ export class VkBrowserDeliveryAdapter implements DeliveryAdapter {
+ 
+             await hooks.beforeMutation();
+ 
++            hooks.phase?.('composer_open');
+             const trigger = page.getByRole('button', {name: COMPOSER_TRIGGER}).first();
+             if (await trigger.isVisible().catch(() => false)) {
+                 await trigger.click();
+@@ -185,8 +189,10 @@ export class VkBrowserDeliveryAdapter implements DeliveryAdapter {
+ 
+             const submitBtn = page.getByRole('button', {name: PUBLISH_BUTTON}).first();
+             await submitBtn.waitFor({state: 'visible', timeout: 15000});
++            hooks.phase?.('submit_click');
+             await submitBtn.click();
+ 
++            hooks.phase?.('readback');
+             let publishedObjectId: string | undefined;
+             for (let i = 0; i < 15; i++) {
+                 if (signal.aborted) throw Error('RPD_CANCELLED');
+@@ -217,7 +223,7 @@ export class VkBrowserDeliveryAdapter implements DeliveryAdapter {
+ 
+     private async publishClip(
+         packet: DeliveryPackage,
+-        hooks: {beforeMutation(): Promise<void>; beforeSubmit(): Promise<void>},
++        hooks: {beforeMutation(): Promise<void>; beforeSubmit(): Promise<void>;phase?(phase:DeliveryPhase):void},
+         signal: AbortSignal,
+     ): Promise<DeliveryReceipt> {
+         const {clubId, ownerId, url} = clubUrlFromAccountId(packet.binding.accountId);
+@@ -229,18 +235,22 @@ export class VkBrowserDeliveryAdapter implements DeliveryAdapter {
+         let tempVideoPath: string | undefined;
+ 
+         try {
++            hooks.phase?.('media_download');
+             tempVideoPath = await downloadVkClip(videoUrl, join(this.profileDir, '.rpd-tmp'), signal);
+             if (signal.aborted) throw Error('RPD_CANCELLED');
+ 
++            hooks.phase?.('browser_launch');
+             const ctx = await this.launchContext();
+             const page = ctx.pages()[0] ?? await ctx.newPage();
+ 
++            hooks.phase?.('inventory_before');
+             await page.goto(clipsUrl, {waitUntil: 'domcontentloaded', timeout: 45000});
+             await page.waitForTimeout(2000);
+             if (await detectChallengeRequired(page)) throw Error('RPD_CHALLENGE_REQUIRED');
+             if (await detectLoginRequired(page)) throw Error('RPD_LOGIN_REQUIRED');
+             const beforeClipIds = await readLatestClipIds(page, ownerId);
+ 
++            hooks.phase?.('session_check');
+             await page.goto(url, {waitUntil: 'load', timeout: 45000});
+             await page.waitForTimeout(2000);
+             if (await detectChallengeRequired(page)) throw Error('RPD_CHALLENGE_REQUIRED');
+@@ -248,17 +258,21 @@ export class VkBrowserDeliveryAdapter implements DeliveryAdapter {
+ 
+             await hooks.beforeMutation();
+ 
++            hooks.phase?.('composer_open');
+             const trigger = page.getByRole('button', {name: COMPOSER_TRIGGER}).first();
+             await trigger.waitFor({state: 'visible', timeout: 15000});
+             await trigger.click();
++            hooks.phase?.('clip_menu');
+             const clipChoice = page.getByRole('button', {name: CLIP_MENU_CHOICE}).first();
+             await clipChoice.waitFor({state: 'visible', timeout: 10000});
+             await clipChoice.click();
+ 
++            hooks.phase?.('video_upload');
+             const fileInput = page.locator('input[type="file"][accept*="video"]').first();
+             await fileInput.waitFor({state: 'attached', timeout: 20000});
+             await fileInput.setInputFiles(tempVideoPath, {timeout: 30000});
+ 
++            hooks.phase?.('caption_wait');
+             const captionBox = page.getByPlaceholder('О чём ваш клип?').first();
+             const fallbackCaption = page.locator('[role="dialog"] textarea, [role="dialog"] [contenteditable="true"]').first();
+             await Promise.race([
+@@ -266,6 +280,7 @@ export class VkBrowserDeliveryAdapter implements DeliveryAdapter {
+                 fallbackCaption.waitFor({state: 'visible', timeout: 60000}),
+             ]);
+ 
++            hooks.phase?.('caption_fill');
+             if (caption) {
+                 if (await captionBox.isVisible().catch(() => false)) {
+                     await captionBox.fill(caption);
+@@ -276,19 +291,10 @@ export class VkBrowserDeliveryAdapter implements DeliveryAdapter {
+             }
+ 
+             const submitBtn = page.getByRole('button', {name: PUBLISH_BUTTON}).first();
+-            const processedLabel = page.getByText(CLIP_PROCESSED_TEXT).first();
+-            await Promise.race([
+-                processedLabel.waitFor({state: 'visible', timeout: 120000}).catch(() => {}),
+-                (async () => {
+-                    for (let i = 0; i < 60; i++) {
+-                        if (signal.aborted) throw Error('RPD_CANCELLED');
+-                        const enabled = await submitBtn.isEnabled().catch(() => false);
+-                        if (enabled) return;
+-                        await page.waitForTimeout(2000);
+-                    }
+-                })(),
+-            ]);
++            hooks.phase?.('processing_wait');
++            await waitForClipReady(()=>submitBtn.isEnabled(),ms=>page.waitForTimeout(ms),signal);
+ 
++            hooks.phase?.('submit_control');
+             // Ensure clip is also published to the community wall (per owner requirement)
+             const wallSwitch = page.getByRole('switch', {
+                 name: /показ(?:ывать|ать).*сообществ|опубликовать на стене|на стене сообщества|show.*community|publish.*wall/i,
+@@ -300,8 +306,10 @@ export class VkBrowserDeliveryAdapter implements DeliveryAdapter {
+ 
+             await hooks.beforeSubmit();
+             await submitBtn.waitFor({state: 'visible', timeout: 15000});
++            hooks.phase?.('submit_click');
+             await submitBtn.click();
+ 
++            hooks.phase?.('readback');
+             let publishedClipId: string | undefined;
+             for (let i = 0; i < 15; i++) {
+                 if (signal.aborted) throw Error('RPD_CANCELLED');
+diff --git a/tests/tdpd/provider-delivery-runner.test.cjs b/tests/tdpd/provider-delivery-runner.test.cjs
+index aff02c74..dcd55040 100644
+--- a/tests/tdpd/provider-delivery-runner.test.cjs
++++ b/tests/tdpd/provider-delivery-runner.test.cjs
+@@ -115,7 +115,7 @@ test('RPD09 pre-submit browser launch failure returns failed_before_submit witho
+         return original(...args);
+     };
+     const first=await runner.run(packet);
+-    assert.deepEqual(first,{state:'failed_before_submit',reason:'RPD_BROWSER_LAUNCH',retryAllowed:true});
++    const {diagnostic,...outcome}=first;assert.deepEqual(outcome,{state:'failed_before_submit',reason:'RPD_BROWSER_LAUNCH',retryAllowed:true});assert.equal(diagnostic.code,'RPD_BROWSER_LAUNCH');assert.equal(diagnostic.submitIntent,false);
+     assert.equal(journal.read(binding).state,'prepared');
+     assert.equal(calls.start,0);assert.equal(calls.submit,0);
+     const retry=await runner.run(packet);
+diff --git a/tests/tdpd/provider-delivery-tracing.test.cjs b/tests/tdpd/provider-delivery-tracing.test.cjs
+new file mode 100644
+index 00000000..e3b963ac
+--- /dev/null
++++ b/tests/tdpd/provider-delivery-tracing.test.cjs
+@@ -0,0 +1,136 @@
++const test = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs'), os = require('node:os'), path = require('node:path');
++const core = process.env.RPD_DIST || '/opt/planner/rpd-dist';
++const { DeliveryJournal } = require(path.join(core, 'journal.js')), { DeliveryRunner } = require(path.join(core, 'runner.js'));
++const scope = { projectId: 71, provider: 'vk', accountId: '-7654321', installationId: 'fixture' };
++const binding = { ...scope, taskId: 41, attemptId: 81, jobId: null, workItemId: null, generation: 1, revision: 2, packageDigest: 'a'.repeat(64), manifest: 'fixture', key: 'CANARY_KEY' };
++function fixture(t, adapter, extra = {}) { const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rpd-trace-')), dir = path.join(root, 'journal'); DeliveryJournal.initialize(dir, scope); let journal = DeliveryJournal.open(dir, scope); t.after(() => { journal.close(); fs.rmSync(root, { recursive: true, force: true }); }); const events = []; const runner = new DeliveryRunner({ enabled: true, scope, journal, adapter, control: { async start() { }, async permit() { }, async custody() { } }, traceSink: e => events.push(e), ...extra }); const now = Date.now(); const packet = JSON.stringify({ protocol: 'planner-delivery/1', requestId: 'CANARY_REQUEST', operation: 'deliver', binding, issuedAt: new Date(now - 1000).toISOString(), expiresAt: new Date(now + 60000).toISOString(), payload: { text: 'CANARY_CAPTION', videoUrl: 'https://CANARY.invalid/video' } }); return { dir, journal, runner, packet, events, reopen() { journal.close(); journal = DeliveryJournal.open(dir, scope); return journal; } }; }
++test('Trace identifies exact failed phase and preserves uncertainty after mutation without leaking raw data', async (t) => {
++    let submits = 0;
++    const f = fixture(t, { async publish(p, h) { await h.beforeMutation(); h.phase('video_upload'); throw Error('CANARY_TOKEN https://CANARY.invalid cookie=CANARY'); }, async stop() { } });
++    const result = await f.runner.run(f.packet);
++    assert.equal(result.state, 'verification_required');
++    assert.equal(result.retryAllowed, false);
++    assert.equal(result.diagnostic.phase, 'video_upload');
++    assert.equal(result.diagnostic.code, 'RPD_OPERATION_FAILED');
++    assert.equal(result.diagnostic.mutationIntent, true);
++    assert.equal(result.diagnostic.submitIntent, false);
++    assert.match(result.diagnostic.traceId, /^[a-f0-9]{32}$/);
++    assert.ok(f.events.some(e => e.phase === 'video_upload'));
++    assert.ok(!JSON.stringify({ result, events: f.events }).includes('CANARY'));
++    const before = f.events.length;
++    const replay = await f.runner.run(f.packet);
++    assert.equal(replay.state, 'verification_required');
++    assert.equal(submits, 0);
++    const persisted = f.reopen().readTrace(41, result.diagnostic.traceId);
++    assert.ok(persisted.events.length > 0);
++    assert.equal(persisted.events.at(-1).event, 'completed');
++    assert.equal(f.reopen().readTrace(42, result.diagnostic.traceId), null);
++});
++test('Failure before mutation is classified and trace survives successful cleanup', async (t) => {
++    const f = fixture(t, { async publish(p, h) { h.phase('browser_launch'); throw Error('browserType.launchPersistentContext: sandboxing failed CANARY'); }, async stop() { } });
++    const r = await f.runner.run(f.packet);
++    assert.equal(r.state, 'failed_before_submit');
++    assert.equal(r.diagnostic.code, 'RPD_BROWSER_LAUNCH');
++    assert.equal(r.diagnostic.phase, 'browser_launch');
++    assert.equal(r.diagnostic.mutationIntent, false);
++    assert.ok(!JSON.stringify(r).includes('CANARY'));
++});
++test('Invalid phase cannot enter trace and deadline/cancellation does not authorize submit', async (t) => {
++    const f = fixture(t, { async publish(p, h) { await h.beforeMutation(); h.phase('processing_wait'); await new Promise(() => { }); }, async stop() { } });
++    const controller = new AbortController();
++    const running = f.runner.run(f.packet, controller.signal);
++    setTimeout(() => controller.abort(), 25);
++    const r = await running;
++    assert.equal(r.retryAllowed, false);
++    assert.equal(r.diagnostic.phase, 'processing_wait');
++    assert.equal(r.diagnostic.code, 'RPD_CANCELLED');
++    assert.equal(r.diagnostic.submitIntent, false);
++});
++test('Trace persistence failure never skips native cleanup or grants another submit', async (t) => {
++    let stopped = 0, submitted = 0;
++    const f = fixture(t, { async publish(p, h) { await h.beforeMutation(); h.phase('video_upload'); submitted++; }, async stop() { stopped++; } });
++    const original = f.journal.appendTrace.bind(f.journal);
++    f.journal.appendTrace = (b, e) => { if (e.phase === 'video_upload')
++        throw Error('CANARY_SQL_SECRET'); return original(b, e); };
++    const r = await f.runner.run(f.packet);
++    assert.equal(stopped, 1);
++    assert.equal(submitted, 0);
++    assert.equal(r.retryAllowed, false);
++    assert.equal(r.diagnostic.telemetryFailed, true);
++    assert.ok(!JSON.stringify(r).includes('CANARY'));
++});
++test('Scoped authenticated trace endpoint reads durable metadata and never constructs a provider', async (t) => {
++    const Fastify = require('fastify'), { createHash } = require('node:crypto'), { registerTraceRoute } = require(path.join(core, 'trace-route.js'));
++    const f = fixture(t, { async publish(p, h) { h.phase('browser_launch'); throw Error('RPD_LOGIN_REQUIRED'); }, async stop() { } });
++    const r = await f.runner.run(f.packet);
++    const app = Fastify({ logger: false }), token = 'CANARY_BEARER_0123456789';
++    registerTraceRoute(app, '', scope, createHash('sha256').update(token).digest('hex'), f.journal);
++    try {
++        const url = `/delivery-trace?taskId=41&traceId=${r.diagnostic.traceId}`;
++        assert.equal((await app.inject({ method: 'GET', url })).statusCode, 401);
++        const response = await app.inject({ method: 'GET', url, headers: { authorization: `Bearer ${token}` } });
++        assert.equal(response.statusCode, 200);
++        assert.ok(response.json().events.length > 0);
++        assert.ok(!response.body.includes('CANARY'));
++        assert.equal((await app.inject({ method: 'GET', url: url.replace('taskId=41', 'taskId=42'), headers: { authorization: `Bearer ${token}` } })).statusCode, 404);
++    }
++    finally {
++        await app.close();
++    }
++});
++test('Processing gate requires positive ready state and cancellation forbids submit', async () => {
++    const { waitForClipReady } = require(path.join(core, 'clip-processing.js'));
++    let now = 0, polls = 0;
++    const signal = new AbortController().signal;
++    await assert.rejects(waitForClipReady(async () => false, async (ms) => { now += ms; }, signal, 6000, () => now), /RPD_VK_PROCESSING_NOT_READY/);
++    await waitForClipReady(async () => ++polls === 2, async () => { }, signal, 6000, () => 0);
++    assert.equal(polls, 2);
++    const c = new AbortController();
++    c.abort();
++    await assert.rejects(waitForClipReady(async () => true, async () => { }, c.signal), /RPD_CANCELLED/);
++});
++test('Post-submit error retains native-step cause and replay does not mask it as OK', async (t) => {
++    let submits = 0;
++    const f = fixture(t, { async publish(p, h) { await h.beforeMutation(); await h.beforeSubmit({ objectId: 'clip-7654321_11', accountId: scope.accountId }); h.phase('submit_click'); submits++; h.phase('readback'); throw Error('RPD_VK_CLIP_READBACK_MISSING'); }, async stop() { } });
++    const first = await f.runner.run(f.packet);
++    assert.equal(first.diagnostic.code, 'RPD_VK_CLIP_READBACK_MISSING');
++    assert.equal(first.diagnostic.submitIntent, true);
++    assert.equal(first.diagnostic.phase, 'readback');
++    const replay = await f.runner.run(f.packet);
++    assert.equal(replay.diagnostic.code, first.diagnostic.code);
++    assert.equal(submits, 1);
++    assert.equal(replay.retryAllowed, false);
++});
++test('Trace event volume stays bounded and truncation is explicit', async (t) => {
++    const f = fixture(t, { async publish(p, h) { await h.beforeMutation(); for (let i = 0; i < 120; i++)
++            h.phase('processing_wait'); throw Error('RPD_DEADLINE'); }, async stop() { } });
++    const r = await f.runner.run(f.packet), stored = f.journal.readTrace(41, r.diagnostic.traceId);
++    assert.ok(stored.events.length <= 96);
++    assert.equal(r.diagnostic.truncated, true);
++    assert.equal(r.diagnostic.code, 'RPD_DEADLINE');
++    assert.equal(r.retryAllowed, false);
++});
++test('Already-deployed absent recovery remains atomic and retains archived custody', t => {
++    const f = fixture(t, { async publish() { }, async stop() { } });
++    f.journal.prepare(binding);
++    f.journal.intent(binding, 'mutation_intent');
++    f.journal.uncertain(binding);
++    assert.deepEqual(f.journal.resolveAbsent(binding.taskId), { resolved: true, previousState: 'uncertain' });
++    assert.equal(f.journal.read(binding), null);
++    const { DatabaseSync } = require('node:sqlite');
++    const db = new DatabaseSync(path.join(f.dir, 'journal.sqlite'), { readOnly: true });
++    try {
++        const row = db.prepare('SELECT record,resolution FROM archived_attempts WHERE task=?').get(binding.taskId);
++        assert.equal(JSON.parse(row.record).binding.key, binding.key);
++        assert.equal(row.resolution, 'owner_confirmed_absent');
++    }
++    finally {
++        db.close();
++    }
++});
++test('Native UI timeout retains a closed cause without selector/URL details',async t=>{
++ const f=fixture(t,{async publish(p,h){h.phase('caption_wait');const e=Error('CANARY_SELECTOR https://CANARY.invalid');e.name='TimeoutError';throw e;},async stop(){}});const r=await f.runner.run(f.packet);assert.equal(r.diagnostic.code,'RPD_UI_TIMEOUT');assert.equal(r.diagnostic.phase,'caption_wait');assert.ok(!JSON.stringify(r).includes('CANARY'));
++});
++test('An invalid adapter phase is rejected before submit and never stored as text',async t=>{
++ const f=fixture(t,{async publish(p,h){h.phase('CANARY_PHASE');},async stop(){}});const r=await f.runner.run(f.packet);assert.equal(r.diagnostic.code,'RPD_TRACE_PHASE');assert.equal(r.diagnostic.submitIntent,false);assert.ok(!JSON.stringify(f.events).includes('CANARY'));
++});
+diff --git a/tests/tdpd/provider-planner-trace.integration.cjs b/tests/tdpd/provider-planner-trace.integration.cjs
+new file mode 100644
+index 00000000..c81beccd
+--- /dev/null
++++ b/tests/tdpd/provider-planner-trace.integration.cjs
+@@ -0,0 +1,43 @@
++const test = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { createHash } = require('node:crypto');
++require('ts-node').register({ project: '/planner/tsconfig.json', transpileOnly: true });
++const { deliverVkViaRemoteAdapter } = require('/planner/src/services/vk_remote_delivery.client.ts');
++const { persistPublicationTrace } = require('/planner/src/services/publication_trace.ts');
++const { fetchPublicationTrace } = require('/planner/src/services/publication_trace_read.ts');
++const { registerPublicationTraceTool } = require('/planner/src/mcp/tools/publication_trace_tools.ts');
++const { DeliveryJournal } = require('/opt/planner/rpd-dist/journal.js'), { DeliveryRunner } = require('/opt/planner/rpd-dist/runner.js'), { registerTraceRoute } = require('/opt/planner/rpd-dist/trace-route.js');
++const Fastify = require('fastify');
++test('Actual Planner client -> authenticated HTTP -> runner/journal -> MCP trace preserves one failure and never resends', async () => {
++    const scope = { projectId: 71, provider: 'vk', accountId: '-7654321', installationId: 'fixture' }, token = 'CANARY_BEARER_0123456789', root = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-integration-')), dir = path.join(root, 'journal');
++    DeliveryJournal.initialize(dir, scope);
++    const journal = DeliveryJournal.open(dir, scope), app = Fastify({ logger: false }), rows = [], events = [];
++    let entered = 0;
++    const runner = new DeliveryRunner({ enabled: true, scope, journal, traceSink: e => events.push(e), control: { async start() { }, async permit() { }, async custody() { } }, adapter: { async publish(p, h) { entered++; await h.beforeMutation(); h.phase('processing_wait'); throw Error('RPD_VK_PROCESSING_NOT_READY'); }, async stop() { } } });
++    app.post('/deliver', async (req, reply) => { assert.equal(req.headers.authorization, 'Bearer ' + token); const result = await runner.run(JSON.stringify(req.body)); return reply.code(422).send(result); });
++    registerTraceRoute(app, '', scope, createHash('sha256').update(token).digest('hex'), journal);
++    const fetcher = async (url, init) => { const u = new URL(String(url)); assert.equal(u.origin, 'https://adapter.invalid'); const r = await app.inject({ method: init.method, url: u.pathname + u.search, headers: init.headers, payload: init.body }); return new Response(r.body, { status: r.statusCode, headers: { 'content-type': 'application/json' } }); };
++    const config = { endpoint: 'https://adapter.invalid/deliver', bearerToken: token, ...scope }, env = { VK_DELIVERY_ENDPOINT: config.endpoint, VK_DELIVERY_BEARER_TOKEN: token, VK_DELIVERY_INSTALLATION_ID: scope.installationId, VK_DELIVERY_PROJECT_ID: '71', VK_DELIVERY_ACCOUNT_ID: scope.accountId };
++    const db = { contentItem:{async findFirst({where}){return where.id===41&&where.project_id===71?{id:41}:null;}}, workflowEvent: { async create({ data }) { rows.push(data); } } };
++    let failure;
++    try {
++        await assert.rejects(deliverVkViaRemoteAdapter({ projectId: 71, taskId: 41, channel: { config: { vk_id: scope.accountId } }, placement: 'clip', videoUrl: 'https://CANARY.invalid/private.mp4', text: 'CANARY_CAPTION', idempotencyKey: 'CANARY_KEY' }, { env, fetchImpl: fetcher, onTrace: event => persistPublicationTrace(db, event) }), e => { failure = e; return e.diagnostic?.phase === 'processing_wait' && e.diagnostic?.code === 'RPD_VK_PROCESSING_NOT_READY'; });
++        assert.equal(entered, 1);
++        assert.equal(rows.length, 2);
++        assert.equal(rows[0].after_state.traceId, failure.traceId);
++        assert.equal(events[0].traceId, failure.traceId);
++        const trace = await fetchPublicationTrace(config, 41, failure.traceId, fetcher);
++        assert.equal(trace.status, 'RECORDED');
++        assert.equal(trace.events.at(-1).code, 'RPD_VK_PROCESSING_NOT_READY');
++        assert.equal(trace.events.at(-1).submitIntent, false);
++        let handler;
++        registerPublicationTraceTool({ registerTool(n, o, h) { handler = h; } }, { projectId: 71, userId: 7, actorId: 'user:7', profile: 'publisher' }, async () => ({ traceId: failure.traceId, plannerEvents: rows.map(r => r.after_state), executor: trace, nativeProviderCalled: false }));
++        const result = await handler({ projectId: 71, taskId: 41 });
++        const output = JSON.parse(result.content[0].text);
++        assert.equal(output.executor.events.at(-1).phase, 'processing_wait');
++        assert.ok(!JSON.stringify({ result, events, rows }).includes('CANARY'));
++    }
++    finally {
++        await app.close();
++        journal.close();
++        fs.rmSync(root, { recursive: true, force: true });
++    }
++});

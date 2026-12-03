@@ -146,3 +146,16 @@ After all seven roles report the expected project manifest, revoke the legacy sh
 - Expected project is missing: confirm that the selected user remains a project member, then issue a new token for the correct project.
 - MCP status is offline: verify `MCP_REMOTE_URL`, Railway service health, and the gateway database connection.
 - The hosted demo account cannot create tokens or run state-changing tools because it is server-enforced read-only.
+
+### Retained publication traces
+
+Publisher/owner can call `ba_get_publication_trace({projectId, taskId, traceId?})`.
+The server resolves the authenticated current owner, tenant-owned VK task and its
+registered executor; callers never supply an endpoint or credential. Omit
+`traceId` to inspect the latest recorded operation. The response correlates safe
+Planner audit events with bounded durable executor phases, failure codes,
+durations/deadline and mutation/submit intent markers. It also reports stored
+canonical-publication confirmation separately. Reading a trace opens no VK
+session, publishes nothing, resets nothing and grants no retry. Old unrecorded
+attempts remain `NOT_RECORDED`; unknown outcomes require original-attempt
+reconciliation. Details: `docs/operations/publication-tracing.md`.
