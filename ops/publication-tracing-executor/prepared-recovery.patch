@@ -1,0 +1,344 @@
+diff --git a/docs/tdpd/publication-tracing/PREPARED-RECOVERY.md b/docs/tdpd/publication-tracing/PREPARED-RECOVERY.md
+new file mode 100644
+index 00000000..59a2329f
+--- /dev/null
++++ b/docs/tdpd/publication-tracing/PREPARED-RECOVERY.md
+@@ -0,0 +1,15 @@
++# Approved prepared recovery — 2026-12-03
++
++Owner explicitly approved the reviewed prepared-recovery-proposal.md LOCK/QAR/ARCH/RISK boundary, production rollout and one subsequent publication. Shared existing Planner command and registered adapter only; no task-specific implementation or automatic resend.
++
++A prepared record needs the latest exact-binding trace to finish with a non-OK completed failure, all events for the original attempt and no mutation/submit intent, plus no truncation/cleanup/telemetry failure on the final proof. Missing, foreign, partial or later-active evidence is held. Receipt/quarantine/started states remain held. Existing uncertain recovery is unchanged. Single and multi runtime use the same scoped authenticated handler and reject while runner/browser/session/cleanup is active. Single-runtime browser serialization also prevents overlapping session/delivery operations. Archive transaction retains original binding, key, record, resolution and timestamp, as well as traces; failure rolls back without deleting custody. No job identity rewrite or new credential/profile/queue.
++
++RED: actual journal refused prepared proof; rollback test could not reach the archive transaction; actual single runtime incorrectly archived uncertain custody during a held synthetic session check. Three executable failures, not missing-module harness errors. Other unsafe/no-proof scenarios stayed held. No real provider/browser in tests.
++
++Initial GREEN:19 synthetic journal/single/multi scenarios PASS and full provider TypeScript compile PASS. Extended auth/scope/receipt/quarantine/foreign-proof tests and full regression/gate/image results retained in release evidence. No live publication during engineering tests. Human UAT and subsequent one-send result remain separate.
++
++Final GREEN:70 focused runtime/journal/recovery/storage/trace scenarios PASS plus2 actual Planner HTTP/journal integrations PASS. Current provider TypeScript compilation PASS. Quality gate7096/7096 existing baseline,nohardstopsPASS. Actual held cleanup also rejects recovery until the completed no-mutation proof is persisted, then the authenticated route archives once. Archive rollback and original trace/binding preservation tested. All runs Docker-only with synthetic data; no real browser/provider/send.
++
++Build uses Dockerfile.recovery with existing compiler dependencies and the already verified linux/amd64 Node/Chromium runtime. Precondition: base vk-delivery-adapter:navigation-96cd5878 must resolve to sha256:395c80c95f660cd6011bcdffe749ecb157dd0fea4e5ec7a039fb2643f89139a2. No dependency/browser install or network during build. New source is compiled as non-root; runtime remains10071:10071 and retains original browser sandbox. Documented bounded build: docker build --network none --memory 1g --cpu-period 100000 --cpu-quota 100000 --target runtime-vk-browser --build-arg RPD_SOURCE_REVISION=<verified-commit> -f ops/provider-delivery/Dockerfile.recovery -t <candidate> .
++
++Offline checks: docker compose -f ops/provider-delivery/recovery.compose.yaml run --rm checks. Additional Planner integration uses a readonly /planner source mount. No persistent local application is started; --rm removes temporary checks. Existing managed production start/stop/health/log/rollback procedures remain the owning route; verify idle and stop/backup journal/profile before same-container cutover. Retain the previous immutable image and private archive; never initialize/delete/rekey existing custody, activate other slots or replay an uncertain send.
+diff --git a/ops/provider-delivery/Dockerfile.recovery b/ops/provider-delivery/Dockerfile.recovery
+new file mode 100644
+index 00000000..999ba3d7
+--- /dev/null
++++ b/ops/provider-delivery/Dockerfile.recovery
+@@ -0,0 +1,19 @@
++# Existing reviewed compiler dependencies; no install, network, provider or browser during build.
++FROM vk-delivery-checks:20261203 AS checks
++USER root
++RUN mkdir -p /build && chown 1000:1000 /build && chown -R 1000:1000 /opt/planner/rpd-dist
++COPY --chown=1000:1000 package.json /opt/planner/package.json
++WORKDIR /build
++RUN ln -s /opt/planner/node_modules /build/node_modules
++COPY --chown=1000:1000 services/provider-delivery /build/services/provider-delivery
++USER 1000:1000
++RUN /opt/planner/node_modules/.bin/tsc -p /build/services/provider-delivery/tsconfig.json --outDir /opt/planner/rpd-dist
++WORKDIR /workspace
++ENV NODE_PATH=/opt/planner/node_modules RPD_DIST=/opt/planner/rpd-dist
++
++# Retain the already verified Node/Chromium/browser-sandbox runtime; replace compiled application only.
++FROM vk-delivery-adapter:navigation-96cd5878 AS runtime-vk-browser
++ARG RPD_SOURCE_REVISION=unreviewed
++LABEL org.opencontainers.image.revision=$RPD_SOURCE_REVISION
++COPY --from=checks --chown=10071:10071 /opt/planner/rpd-dist /opt/planner/rpd-dist
++USER 10071:10071
+diff --git a/ops/provider-delivery/recovery.compose.yaml b/ops/provider-delivery/recovery.compose.yaml
+new file mode 100644
+index 00000000..a5100098
+--- /dev/null
++++ b/ops/provider-delivery/recovery.compose.yaml
+@@ -0,0 +1,15 @@
++name: planner-provider-prepared-recovery
++services:
++  checks:
++    extends:
++      file: compose.yaml
++      service: checks
++    image: vk-prepared-recovery-checks:20261203
++    build:
++      context: ../..
++      dockerfile: ops/provider-delivery/Dockerfile.recovery
++      target: checks
++    environment:
++      NODE_PATH: /opt/planner/node_modules
++      RPD_DIST: /opt/planner/rpd-dist
++    command: [node, --test, --test-concurrency=1, tests/tdpd/provider-prepared-recovery.test.cjs, tests/tdpd/provider-delivery.test.cjs, tests/tdpd/provider-delivery-journal.test.cjs, tests/tdpd/provider-delivery-runner.test.cjs, tests/tdpd/provider-delivery-storage-fault.test.cjs, tests/tdpd/provider-delivery-runtime.test.cjs, tests/tdpd/provider-delivery-observation.test.cjs, tests/tdpd/provider-delivery-tracing.test.cjs, tests/tdpd/multi-provider-runtime.test.cjs]
+diff --git a/services/provider-delivery/src/capabilities.ts b/services/provider-delivery/src/capabilities.ts
+index c6e972a4..179041a7 100644
+--- a/services/provider-delivery/src/capabilities.ts
++++ b/services/provider-delivery/src/capabilities.ts
+@@ -13,7 +13,7 @@ export function registerDeliveryCapabilities(
+ ): void {
+     const hash = createHash('sha256');
+     const ext = __filename.slice(__filename.lastIndexOf('.'));
+-    for (const name of ['runtime', 'runner', 'contract', 'vk-browser-adapter', 'vk-media-download', 'dzen-browser-adapter', 'journal', 'delivery-trace', 'trace-route', 'clip-processing', 'capabilities']) {
++    for (const name of ['runtime', 'runner', 'contract', 'vk-browser-adapter', 'vk-media-download', 'dzen-browser-adapter', 'journal', 'delivery-trace', 'trace-route', 'reconcile-route', 'clip-processing', 'capabilities']) {
+         hash.update(readFileSync(join(__dirname, name + ext)));
+     }
+     const buildSha256 = hash.digest('hex');
+diff --git a/services/provider-delivery/src/journal.ts b/services/provider-delivery/src/journal.ts
+index 02550c56..1b2632c7 100644
+--- a/services/provider-delivery/src/journal.ts
++++ b/services/provider-delivery/src/journal.ts
+@@ -203,13 +203,15 @@ export class DeliveryJournal<R extends ReceiptDocument = DeliveryReceipt> {
+         if(events.some(e=>e.projectId!==this.scope.projectId||e.provider!==this.scope.provider||e.taskId!==taskId||e.traceId!==traceId))throw Error('RPD_SCOPE');
+         return{events};
+     }
+-    /** Restore the already deployed owner-confirmed-absence method missing from this source baseline. */
++    /** Owner-confirmed absence retains original custody; prepared needs exact retained no-mutation proof. */
+     resolveAbsent(taskId:number):{resolved:boolean;previousState:string|null}{
+         this.ensureOpen();if(this.quarantined())throw Error('RPD_QUARANTINED');
+         if(!Number.isSafeInteger(taskId)||taskId<=0)throw Error('RPD_INVALID');
+         const row=this.db.prepare('SELECT attempt,task,idem,record FROM attempts WHERE task=?').get(taskId);
+         if(!row)return{resolved:false,previousState:null};if(typeof row.record!=='string')throw Error('RPD_STORAGE');
+-        const record=this.decode(row.record);if(record.state!=='uncertain'||record.receipt)throw Error('RPD_RECOVERY');
++        const record=this.decode(row.record);
++        if(row.attempt!==record.binding.attemptId||row.task!==record.binding.taskId||row.idem!==record.binding.key)throw Error('RPD_STORAGE');
++        if(record.receipt||(record.state!=='uncertain'&&!this.preparedFailureProven(record)))throw Error('RPD_RECOVERY');
+         try{
+             this.db.exec('CREATE TABLE IF NOT EXISTS archived_attempts (id INTEGER PRIMARY KEY AUTOINCREMENT, attempt INTEGER NOT NULL, task INTEGER NOT NULL, idem TEXT NOT NULL, record TEXT NOT NULL, resolution TEXT NOT NULL, resolved_at TEXT NOT NULL)');
+             this.db.exec('BEGIN IMMEDIATE');
+@@ -219,6 +221,15 @@ export class DeliveryJournal<R extends ReceiptDocument = DeliveryReceipt> {
+         }catch{this.failed=true;try{this.db.exec('ROLLBACK');}finally{throw Error('RPD_STORAGE');}}
+     }
+ 
++    private preparedFailureProven(record:JournalRecord<R>):boolean {
++        if(record.state!=='prepared')return false;
++        const events=this.readTrace(record.binding.taskId,deliveryTraceId(record.binding))?.events;
++        const last=events?.at(-1);
++        return Boolean(last&&last.event==='completed'&&last.code!=='RPD_OK'
++            &&!last.cleanupFailed&&!last.telemetryFailed&&!last.truncated
++            &&events?.every(e=>e.attemptId===record.binding.attemptId&&!e.mutationIntent&&!e.submitIntent));
++    }
++
+     /** Release handles only; never delete/reset custody. */
+     close(): void {
+         if (this.closed) return;
+diff --git a/services/provider-delivery/src/reconcile-route.ts b/services/provider-delivery/src/reconcile-route.ts
+new file mode 100644
+index 00000000..e50e5eb0
+--- /dev/null
++++ b/services/provider-delivery/src/reconcile-route.ts
+@@ -0,0 +1,26 @@
++import type {FastifyInstance} from 'fastify';
++import {z} from 'zod';
++import type {DeliveryScope} from './contract';
++import {verifyBearerToken} from './runtime-config';
++
++const inputSchema=z.object({projectId:z.number().int().positive().safe(),accountId:z.string().min(1).max(200),installationId:z.string().min(1).max(200),taskId:z.number().int().positive().safe(),reason:z.literal('owner_confirmed_absent')}).strict();
++interface RecoveryOptions {
++    scope:DeliveryScope;
++    authTokenSha256:string;
++    isBusy():boolean;
++    journal:{resolveAbsent(taskId:number):{resolved:boolean;previousState:string|null}};
++}
++/** Same authenticated owner-absence control in single/multi runtime; never starts provider work. */
++export function registerAbsentRecoveryRoute(app:FastifyInstance,prefix:string,options:RecoveryOptions):void {
++    app.post(`${prefix}/reconcile-absent`,async(request,reply)=>{
++        reply.header('cache-control','no-store');
++        if(!verifyBearerToken(request.headers.authorization,options.authTokenSha256))return reply.code(401).send({code:'RPD_UNAUTHORIZED'});
++        let body:unknown;
++        try{body=typeof request.body==='string'?JSON.parse(request.body):null;}catch{return reply.code(400).send({code:'RPD_INVALID'});}
++        const checked=inputSchema.safeParse(body),scope=options.scope;
++        if(!checked.success||checked.data.projectId!==scope.projectId||checked.data.accountId!==scope.accountId||checked.data.installationId!==scope.installationId)return reply.code(400).send({code:'RPD_INVALID'});
++        if(options.isBusy())return reply.code(409).send({code:'RPD_BROWSER_BUSY'});
++        try{return reply.send({protocol:'planner-delivery-reconcile/1',taskId:checked.data.taskId,...options.journal.resolveAbsent(checked.data.taskId)});}
++        catch(error:unknown){return reply.code(409).send({code:error instanceof Error&&error.message==='RPD_RECOVERY'?'RPD_RECOVERY_REQUIRED':'RPD_CONFLICT'});}
++    });
++}
+diff --git a/services/provider-delivery/src/runner.ts b/services/provider-delivery/src/runner.ts
+index ccaf7320..00d52eae 100644
+--- a/services/provider-delivery/src/runner.ts
++++ b/services/provider-delivery/src/runner.ts
+@@ -56,6 +56,7 @@ export class DeliveryRunner<R extends ReceiptDocument = DeliveryReceipt> {
+     private quarantined = false;
+     private readonly clock: () => number;
+     constructor(private options: Options<R>) { this.clock = options.clock ?? Date.now; }
++    get active():boolean { return this.busy; }
+ 
+     /** Validate before journal/control effects; any uncertain native result freezes original attempt. */
+     async run(raw: string, cancellation?: AbortSignal): Promise<Result> {
+diff --git a/services/provider-delivery/src/runtime.ts b/services/provider-delivery/src/runtime.ts
+index a8524545..d0c17570 100644
+--- a/services/provider-delivery/src/runtime.ts
++++ b/services/provider-delivery/src/runtime.ts
+@@ -1,4 +1,5 @@
+ import {registerTraceRoute} from './trace-route';
++import {registerAbsentRecoveryRoute} from './reconcile-route';
+ import {registerDeliveryCapabilities} from './capabilities';
+ import {lstatSync, realpathSync, statfsSync} from 'node:fs';
+ import {isAbsolute, resolve} from 'node:path';
+@@ -97,6 +98,7 @@ export async function startActiveRuntime(input: ActiveRuntimeConfig, options: Ru
+     const runner = new DeliveryRunner<DeliveryReceipt>({
+         enabled: true, scope: config.scope, journal, control: directControl, adapter,
+     });
++    let browserBusy=false;
+     const app = Fastify({logger: false, bodyLimit: 1048576, requestTimeout: 185000, connectionTimeout: 185000,
+         keepAliveTimeout: 5000, maxRequestsPerSocket: 100, exposeHeadRoutes: false});
+     app.addContentTypeParser('application/json', {parseAs: 'string'}, (_req, body, done) => done(null, body));
+@@ -127,39 +129,12 @@ export async function startActiveRuntime(input: ActiveRuntimeConfig, options: Ru
+             if (!verifyBearerToken(request.headers.authorization, config.authTokenSha256)) {
+                 return reply.code(401).header('cache-control', 'no-store').send({code: 'RPD_UNAUTHORIZED'});
+             }
+-            const status = await adapter.checkSession(config.scope.accountId);
+-            return reply.header('cache-control', 'no-store').send(status);
+-        });
+-        app.post('/reconcile-absent', async (request, reply) => {
+-            if (!verifyBearerToken(request.headers.authorization, config.authTokenSha256)) {
+-                return reply.code(401).header('cache-control', 'no-store').send({code: 'RPD_UNAUTHORIZED'});
+-            }
+-            if (typeof request.body !== 'string') {
+-                return reply.code(400).header('cache-control', 'no-store').send({code: 'RPD_INVALID'});
+-            }
+-            let parsed: unknown;
+-            try { parsed = JSON.parse(request.body); } catch { return reply.code(400).header('cache-control', 'no-store').send({code: 'RPD_INVALID'}); }
+-            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+-                return reply.code(400).header('cache-control', 'no-store').send({code: 'RPD_INVALID'});
+-            }
+-            const body = parsed as Record<string, unknown>;
+-            if (body.projectId !== config.scope.projectId || body.accountId !== config.scope.accountId
+-                || body.installationId !== config.scope.installationId || body.reason !== 'owner_confirmed_absent'
+-                || typeof body.taskId !== 'number' || !Number.isSafeInteger(body.taskId) || body.taskId <= 0) {
+-                return reply.code(400).header('cache-control', 'no-store').send({code: 'RPD_INVALID'});
+-            }
+-            try {
+-                const outcome = journal.resolveAbsent(body.taskId);
+-                return reply.code(200).header('cache-control', 'no-store').send({
+-                    protocol: 'planner-delivery-reconcile/1',
+-                    taskId: body.taskId,
+-                    ...outcome,
+-                });
+-            } catch (error: unknown) {
+-                const code = error instanceof Error && error.message === 'RPD_RECOVERY' ? 'RPD_NOT_UNCERTAIN' : 'RPD_CONFLICT';
+-                return reply.code(409).header('cache-control', 'no-store').send({code});
+-            }
++            if(browserBusy)return reply.code(409).send({code:'RPD_BROWSER_BUSY'});
++            browserBusy=true;
++            try{return reply.header('cache-control','no-store').send(await adapter.checkSession(config.scope.accountId));}
++            finally{browserBusy=false;}
+         });
++        registerAbsentRecoveryRoute(app,'',{scope:config.scope,authTokenSha256:config.authTokenSha256,journal,isBusy:()=>browserBusy||runner.active});
+         app.post('/deliver', async (request, reply) => {
+             if (!verifyBearerToken(request.headers.authorization, config.authTokenSha256)) {
+                 return reply.code(401).header('cache-control', 'no-store').send({code: 'RPD_UNAUTHORIZED'});
+@@ -167,6 +142,9 @@ export async function startActiveRuntime(input: ActiveRuntimeConfig, options: Ru
+             if (typeof request.body !== 'string') {
+                 return reply.code(400).header('cache-control', 'no-store').send({code: 'RPD_INVALID'});
+             }
++            if(browserBusy)return reply.code(409).send({state:'blocked',retryAllowed:false,code:'RPD_BROWSER_BUSY'});
++            browserBusy=true;
++            try{
+             lastReceipt = null;
+             const outcome = await runner.run(request.body);
+             const code = outcome.state === 'custody_acknowledged' ? 200 : outcome.state === 'blocked' ? 409 : outcome.state === 'failed_before_submit' ? 502 : 422;
+@@ -174,6 +152,7 @@ export async function startActiveRuntime(input: ActiveRuntimeConfig, options: Ru
+                 ...outcome,
+                 ...(lastReceipt ? {receipt: lastReceipt} : {}),
+             });
++            }finally{browserBusy=false;}
+         });
+         const address = await app.listen({host: options.host, port: options.port});
+         let closing: Promise<void> | undefined;
+@@ -279,6 +258,7 @@ export async function startMultiActiveRuntime(
+ 
+     const registerSlotRoutes = (slot: MultiProviderSlot, prefix: string): void => {
+         registerTraceRoute(app,prefix,slot.config.scope,slot.config.authTokenSha256,slot.journal);
++        registerAbsentRecoveryRoute(app,prefix,{scope:slot.config.scope,authTokenSha256:slot.config.authTokenSha256,journal:slot.journal,isBusy:()=>browserBusy||slot.runner.active});
+         registerDeliveryCapabilities(app, slot.config, `${prefix}/capabilities`);
+ 
+         app.get(`${prefix}/session-status`, async (request, reply) => {
+diff --git a/tests/tdpd/multi-provider-runtime.test.cjs b/tests/tdpd/multi-provider-runtime.test.cjs
+index 1178306f..606fe147 100644
+--- a/tests/tdpd/multi-provider-runtime.test.cjs
++++ b/tests/tdpd/multi-provider-runtime.test.cjs
+@@ -182,6 +182,9 @@ test('MULTI-03 shared browser mutex blocks concurrent Chromium launch across VK
+     const secondBody = await secondRes.json();
+     assert.equal(secondBody.code, 'RPD_BROWSER_BUSY');
+ 
++    const recovery=await fetch(`${runtime.address}/vk/reconcile-absent`,{method:'POST',headers:{authorization:`Bearer ${vkToken}`,'content-type':'application/json'},body:JSON.stringify({projectId:vkScope.projectId,accountId:vkScope.accountId,installationId:vkScope.installationId,taskId:41,reason:'owner_confirmed_absent'})});
++    assert.equal(recovery.status,409);assert.equal((await recovery.json()).code,'RPD_BROWSER_BUSY');
++
+     releaseFirst();
+     const firstRes = await firstReq;
+     assert.equal(firstRes.status, 200);
+diff --git a/tests/tdpd/provider-prepared-recovery.test.cjs b/tests/tdpd/provider-prepared-recovery.test.cjs
+new file mode 100644
+index 00000000..2806eed5
+--- /dev/null
++++ b/tests/tdpd/provider-prepared-recovery.test.cjs
+@@ -0,0 +1,73 @@
++const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{createHash}=require('node:crypto');
++require('ts-node/register/transpile-only');
++const{DeliveryJournal}=require('../../services/provider-delivery/src/journal.ts');
++const{DeliveryTrace}=require('../../services/provider-delivery/src/delivery-trace.ts');
++const{vkReceiptCodec,VkBrowserDeliveryAdapter}=require('../../services/provider-delivery/src/vk-browser-adapter.ts');
++const{startActiveRuntime}=require('../../services/provider-delivery/src/runtime.ts');
++const scope={projectId:71,provider:'vk',accountId:'-7654321',installationId:'fixture'};
++const binding={...scope,taskId:41,attemptId:81,jobId:'11111111-1111-4111-8111-111111111111',workItemId:null,generation:1,revision:2,packageDigest:'a'.repeat(64),manifest:'fixture',key:'synthetic-key'};
++function fixture(t){const root=fs.mkdtempSync(path.join(os.tmpdir(),'prepared-recovery-')),dir=path.join(root,'journal');DeliveryJournal.initialize(dir,scope,vkReceiptCodec);const journal=DeliveryJournal.open(dir,scope,vkReceiptCodec);journal.prepare(binding);t.after(()=>{journal.close();fs.rmSync(root,{recursive:true,force:true});});return{root,dir,journal};}
++function proof(journal,change={}){const events=[];const trace=new DeliveryTrace(binding,Date.now()+10000,e=>events.push(e));trace.phase('session_check');trace.fail(Error('RPD_UI_TIMEOUT'));trace.finish();for(const e of events)journal.appendTrace(binding,{...e,...change});}
++test('Owner absence recovery archives a retained completed no-mutation prepared failure and keeps its trace',t=>{
++ const f=fixture(t);proof(f.journal);assert.deepEqual(f.journal.resolveAbsent(binding.taskId),{resolved:true,previousState:'prepared'});assert.equal(f.journal.read(binding),null);
++ const{DatabaseSync}=require('node:sqlite'),db=new DatabaseSync(path.join(f.dir,'journal.sqlite'),{readOnly:true});
++ try{const row=db.prepare('SELECT record,resolution FROM archived_attempts WHERE task=?').get(binding.taskId);assert.deepEqual(JSON.parse(row.record).binding,binding);assert.equal(row.resolution,'owner_confirmed_absent');assert.ok(db.prepare('SELECT count(*) AS n FROM delivery_trace_events').get().n>0);}finally{db.close();}
++ assert.deepEqual(f.journal.resolveAbsent(binding.taskId),{resolved:false,previousState:null});
++});
++test('Unstarted prepared records without a retained failure are held',t=>{const f=fixture(t);assert.throws(()=>f.journal.resolveAbsent(binding.taskId),/RPD_RECOVERY/);assert.equal(f.journal.read(binding).state,'prepared');});
++for(const change of[{mutationIntent:true},{submitIntent:true},{cleanupFailed:true},{telemetryFailed:true},{truncated:true},{code:'RPD_OK'},{event:'phase'}])test('Unsafe or incomplete proof remains held: '+JSON.stringify(change),t=>{
++ const f=fixture(t);proof(f.journal,change);assert.throws(()=>f.journal.resolveAbsent(binding.taskId),/RPD_RECOVERY/);assert.equal(f.journal.read(binding).state,'prepared');
++});
++test('A later partial trace cannot reuse an earlier completed failure',t=>{
++ const f=fixture(t);proof(f.journal);const later=new DeliveryTrace(binding,Date.now()+10000,e=>f.journal.appendTrace(binding,e));later.phase('admission');assert.throws(()=>f.journal.resolveAbsent(binding.taskId),/RPD_RECOVERY/);
++});
++test('Mutation and submit states are never treated as prepared absence',t=>{
++ const f=fixture(t);proof(f.journal);f.journal.intent(binding,'mutation_intent');assert.throws(()=>f.journal.resolveAbsent(binding.taskId),/RPD_RECOVERY/);f.journal.intent(binding,'submit_intent');assert.throws(()=>f.journal.resolveAbsent(binding.taskId),/RPD_RECOVERY/);
++});
++test('Archive transaction failure retains the original prepared row and rolls back archive insertion',t=>{
++ const f=fixture(t);proof(f.journal);const{DatabaseSync}=require('node:sqlite'),db=new DatabaseSync(path.join(f.dir,'journal.sqlite'));
++ try{db.exec("CREATE TRIGGER synthetic_archive_failure BEFORE DELETE ON attempts BEGIN SELECT RAISE(ABORT,'synthetic failure'); END");assert.throws(()=>f.journal.resolveAbsent(binding.taskId),/RPD_STORAGE/);assert.deepEqual(JSON.parse(db.prepare('SELECT record FROM attempts WHERE task=?').get(binding.taskId).record).binding,binding);assert.equal(db.prepare('SELECT count(*) AS n FROM archived_attempts').get().n,0);}finally{db.close();}
++});
++test('Single active runtime refuses owner absence recovery while a session operation is active',async t=>{
++ const f=fixture(t);f.journal.intent(binding,'mutation_intent');f.journal.uncertain(binding);f.journal.close();const profile=path.join(f.root,'profile');fs.mkdirSync(profile,{mode:0o700});
++ const token='synthetic-recovery-token',original=VkBrowserDeliveryAdapter.prototype.checkSession;let release,entered;
++ const started=new Promise(r=>entered=r);VkBrowserDeliveryAdapter.prototype.checkSession=async()=>{entered();await new Promise(r=>release=r);return{authenticated:true};};
++ const runtime=await startActiveRuntime({schemaVersion:1,mode:'active',scope,authTokenSha256:createHash('sha256').update(token).digest('hex')},{journal:f.dir,profile,host:'127.0.0.1',port:0});
++ try{const pending=fetch(runtime.address+'/session-status',{headers:{authorization:'Bearer '+token}});await started;
++  try{const r=await fetch(runtime.address+'/reconcile-absent',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify({projectId:scope.projectId,accountId:scope.accountId,installationId:scope.installationId,taskId:binding.taskId,reason:'owner_confirmed_absent'})});assert.equal(r.status,409);}finally{release();await pending;}
++ }finally{await runtime.close();VkBrowserDeliveryAdapter.prototype.checkSession=original;}
++});
++test('Quarantined custody and receipts remain held',t=>{
++ const f=fixture(t);proof(f.journal);f.journal.intent(binding,'mutation_intent');f.journal.intent(binding,'submit_intent');
++ f.journal.saveReceipt(binding,{attemptId:binding.attemptId,generation:binding.generation,packageDigest:binding.packageDigest,objectId:'-7654321_42',publicUrl:'https://vk.com/wall-7654321_42',publishedAt:new Date().toISOString()});
++ assert.throws(()=>f.journal.resolveAbsent(binding.taskId),/RPD_RECOVERY/);f.journal.quarantine();assert.throws(()=>f.journal.resolveAbsent(binding.taskId),/RPD_QUARANTINED/);
++});
++for(const field of['attemptId','projectId'])test('Foreign retained proof is rejected: '+field,t=>{
++ const f=fixture(t);proof(f.journal);const{DatabaseSync}=require('node:sqlite'),db=new DatabaseSync(path.join(f.dir,'journal.sqlite'));
++ try{db.prepare('UPDATE delivery_trace_events SET event=json_set(event,?,999) WHERE id=(SELECT max(id) FROM delivery_trace_events)').run('$.'+field);}finally{db.close();}
++ assert.throws(()=>f.journal.resolveAbsent(binding.taskId),/RPD_SCOPE|RPD_RECOVERY/);assert.equal(f.journal.read(binding).state,'prepared');
++});
++test('Authenticated recovery route validates scope/confirmation before storage and redacts failures',async()=>{
++ const Fastify=require('fastify'),{registerAbsentRecoveryRoute}=require('../../services/provider-delivery/src/reconcile-route.ts'),app=Fastify({logger:false}),token='synthetic-recovery-token';let calls=0,busy=false;
++ app.addContentTypeParser('application/json',{parseAs:'string'},(_req,body,done)=>done(null,body));
++ registerAbsentRecoveryRoute(app,'/vk',{scope,authTokenSha256:createHash('sha256').update(token).digest('hex'),isBusy:()=>busy,journal:{resolveAbsent(){calls++;throw Error('CANARY_SECRET');}}});
++ const body={projectId:scope.projectId,accountId:scope.accountId,installationId:scope.installationId,taskId:binding.taskId,reason:'owner_confirmed_absent'};
++ const request=(payload,authorization='Bearer '+token)=>app.inject({method:'POST',url:'/vk/reconcile-absent',headers:{authorization,'content-type':'application/json'},payload:JSON.stringify(payload)});
++ try{assert.equal((await request(body,'Bearer foreign-token')).statusCode,401);
++  for(const change of[{projectId:999},{accountId:'-999'},{installationId:'foreign'},{reason:'automatic'},{taskId:0},{extra:'CANARY_SECRET'}])assert.equal((await request({...body,...change})).statusCode,400);
++  assert.equal(calls,0);busy=true;assert.equal((await request(body)).statusCode,409);assert.equal(calls,0);
++  busy=false;const failure=await request(body);assert.equal(failure.statusCode,409);assert.equal(calls,1);assert.ok(!failure.body.includes('CANARY'));assert.equal(failure.headers['cache-control'],'no-store');
++ }finally{await app.close();}
++});
++test('Actual runner cleanup remains busy until completed proof is stored, then authenticated recovery succeeds',async t=>{
++ const f=fixture(t),{DeliveryRunner}=require('../../services/provider-delivery/src/runner.ts'),{registerAbsentRecoveryRoute}=require('../../services/provider-delivery/src/reconcile-route.ts'),app=require('fastify')({logger:false}),token='synthetic-recovery-token';
++ let release,entered;const stopping=new Promise(r=>entered=r);
++ const runner=new DeliveryRunner({enabled:true,scope,journal:f.journal,traceSink:()=>{},control:{async start(){},async permit(){},async custody(){}},adapter:{async publish(){throw Error('RPD_UI_TIMEOUT');},async stop(){entered();await new Promise(r=>release=r);}}});
++ app.addContentTypeParser('application/json',{parseAs:'string'},(_req,body,done)=>done(null,body));registerAbsentRecoveryRoute(app,'',{scope,authTokenSha256:createHash('sha256').update(token).digest('hex'),journal:f.journal,isBusy:()=>runner.active});
++ const now=Date.now(),run=runner.run(JSON.stringify({protocol:'planner-delivery/1',requestId:'synthetic-request',operation:'deliver',binding,issuedAt:new Date(now-1000).toISOString(),expiresAt:new Date(now+60000).toISOString(),payload:{text:'synthetic'}}));
++ const request=()=>app.inject({method:'POST',url:'/reconcile-absent',headers:{authorization:'Bearer '+token,'content-type':'application/json'},payload:JSON.stringify({projectId:scope.projectId,accountId:scope.accountId,installationId:scope.installationId,taskId:binding.taskId,reason:'owner_confirmed_absent'})});
++ await stopping;
++ try{try{assert.equal(runner.active,true);const held=await request();assert.equal(held.statusCode,409);assert.equal(held.json().code,'RPD_BROWSER_BUSY');assert.equal(f.journal.read(binding).state,'prepared');}finally{release();}
++  assert.equal((await run).state,'failed_before_submit');assert.equal(runner.active,false);const recovered=await request();assert.equal(recovered.statusCode,200);assert.equal(recovered.json().previousState,'prepared');assert.equal(f.journal.read(binding),null);
++ }finally{await app.close();}
++});
