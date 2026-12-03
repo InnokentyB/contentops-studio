@@ -1,3 +1,5 @@
+import {deliveryTraceId,traceEventSchema,boundaryEventSchema,boundedRemoteJson,RemotePublicationError,type PublicationBoundaryEvent} from './publication_trace';
+import {deliveryCode} from './publication_trace_contract';
 import { createHash, randomUUID } from 'node:crypto';
 import { resolveEffectiveChannelConfig } from '../utils/channel.utils';
 
@@ -26,6 +28,8 @@ export interface VkRemoteDeliveryResult {
     adapter: 'vk';
     deliveryMethod: 'vk_remote_adapter';
     publishedLink: string;
+    traceId?:string;
+    diagnostic?:import('./publication_trace').DeliveryDiagnostic;
     metrics: {
         vk_owner_id: string;
         vk_post_id: string;
@@ -112,6 +116,7 @@ export async function deliverVkViaRemoteAdapter(
         env?: Record<string, string | undefined>;
         fetchImpl?: FetchLike;
         nowMs?: () => number;
+        onTrace?:(event:PublicationBoundaryEvent)=>Promise<void>;
     }
 ): Promise<VkRemoteDeliveryResult> {
     const env = options?.env ?? process.env;
@@ -181,47 +186,42 @@ export async function deliverVkViaRemoteAdapter(
         payload,
     };
 
+    const traceId=deliveryTraceId(packet.binding),started=Date.now();
+    let lastBoundary:PublicationBoundaryEvent|undefined;
+    const report=async(event:PublicationBoundaryEvent['event'],httpStatus?:number,diagnostic?:import('./publication_trace').DeliveryDiagnostic,failureCode?:PublicationBoundaryEvent['failureCode']):Promise<void>=>{
+        const value=boundaryEventSchema.parse({version:1,traceId,projectId:config.projectId,taskId,at:new Date().toISOString(),event,elapsedMs:Math.max(0,Date.now()-started),...(httpStatus?{httpStatus}:{}),...(diagnostic?{diagnostic}:{}),...(failureCode?{failureCode}:{})});
+        lastBoundary=value;
+        console.info(JSON.stringify(value));try{await options?.onTrace?.(value);}catch{const failed=boundaryEventSchema.parse({...value,event:'trace_storage_failed',failureCode:'TRACE_STORAGE_UNAVAILABLE'});console.warn(JSON.stringify(failed));throw new RemotePublicationError('[PUBLICATION_TRACE_STORAGE_UNAVAILABLE]',traceId,diagnostic,failed);}
+    };
+    await report('remote_request');
     const fetchImpl = options?.fetchImpl ?? fetch;
-    let response: Response;
-    try {
-        response = await fetchImpl(config.endpoint, {
-            method: 'POST',
-            headers: {
-                'content-type': 'application/json',
-                authorization: `Bearer ${config.bearerToken}`,
-            },
-            body: JSON.stringify(packet),
-            signal: AbortSignal.timeout(185_000),
-        });
-    } catch (error: unknown) {
-        const reason = error instanceof Error ? error.name : 'network_error';
-        throw new Error(`[VK_REMOTE_DELIVERY_TRANSPORT_FAILED] Remote VK adapter unreachable (${reason})`);
+    let response:Response;
+    try{
+        response=await fetchImpl(config.endpoint,{method:'POST',headers:{'content-type':'application/json',authorization:`Bearer ${config.bearerToken}`,'x-publication-trace-id':traceId},body:JSON.stringify(packet),redirect:'error',signal:AbortSignal.timeout(185000)});
+    }catch(error:unknown){
+        const reason=error instanceof Error&&['TimeoutError','AbortError'].includes(error.name)?error.name:'network_error';
+        await report('remote_transport_failed',undefined,undefined,reason==='TimeoutError'?'REMOTE_TIMEOUT':reason==='AbortError'?'REMOTE_CANCELLED':'REMOTE_NETWORK');
+        throw new RemotePublicationError(`[VK_REMOTE_DELIVERY_TRANSPORT_FAILED] Remote VK adapter unreachable (${reason})`,traceId,undefined,lastBoundary);
     }
-
-    let body: Record<string, unknown> | null = null;
-    try {
-        body = (await response.json()) as Record<string, unknown>;
-    } catch {
-        body = null;
+    if(response.status===401||response.status===403){await response.body?.cancel();await report('remote_response',response.status);throw new RemotePublicationError(`[VK_REMOTE_DELIVERY_UNAUTHORIZED] Remote VK adapter rejected credentials (HTTP ${response.status})`,traceId,undefined,lastBoundary);}
+    let body:Record<string,unknown>;
+    try{const parsed=await boundedRemoteJson(response);if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw Error('REMOTE_RESPONSE_INVALID');body=parsed as Record<string,unknown>;}
+    catch{await report('remote_response_invalid',response.status,undefined,'REMOTE_INVALID_RESPONSE');throw new RemotePublicationError('[VK_REMOTE_DELIVERY_RESPONSE_INVALID]',traceId,undefined,lastBoundary);}
+    const checked=traceEventSchema.safeParse(body.diagnostic);
+    const diagnostic=checked.success&&checked.data.event==='completed'&&checked.data.traceId===traceId&&checked.data.projectId===config.projectId&&checked.data.taskId===taskId&&checked.data.attemptId===attemptId&&checked.data.provider==='vk'?checked.data:undefined;
+    await report('remote_response',response.status,diagnostic);
+    const fail=(message:string):never=>{throw new RemotePublicationError(message,traceId,diagnostic,lastBoundary);};
+    if(response.status===401||response.status===403)fail(`[VK_REMOTE_DELIVERY_UNAUTHORIZED] Remote VK adapter rejected credentials (HTTP ${response.status})`);
+    const knownCode=deliveryCode.safeParse(body.code);const code=knownCode.success?knownCode.data:'blocked';
+    if(response.status===409)fail(`[VK_REMOTE_DELIVERY_BLOCKED] Remote VK adapter blocked delivery (${code})`);
+    if(body.state==='failed_before_submit'){
+        const parsed=deliveryCode.safeParse(body.reason);const reason=parsed.success?parsed.data:'RPD_OPERATION_FAILED';
+        fail(`[VK_REMOTE_DELIVERY_FAILED_BEFORE_SUBMIT:${reason}] Remote VK adapter failed before provider mutation`);
     }
-
-    if (response.status === 401 || response.status === 403) {
-        throw new Error(`[VK_REMOTE_DELIVERY_UNAUTHORIZED] Remote VK adapter rejected credentials (HTTP ${response.status})`);
+    if(!response.ok||body.state!=='custody_acknowledged'){
+        const state=['disabled','blocked','verification_required','receipt_held','custody_acknowledged'].includes(String(body.state))?body.state:`http_${response.status}`;
+        fail(`[VK_REMOTE_DELIVERY_FAILED] Remote VK adapter did not acknowledge custody (${state})`);
     }
-    if (response.status === 409) {
-        const code = typeof body?.code === 'string' ? body.code : 'blocked';
-        throw new Error(`[VK_REMOTE_DELIVERY_BLOCKED] Remote VK adapter blocked delivery (${code})`);
-    }
-    if (body?.state === 'failed_before_submit') {
-        const reason = typeof body?.reason === 'string' && /^[A-Z0-9_]{1,40}$/.test(body.reason) ? body.reason : 'RPD_PRE_SUBMIT_FAILED';
-        throw new Error(`[VK_REMOTE_DELIVERY_FAILED_BEFORE_SUBMIT:${reason}] Remote VK adapter failed before provider mutation`);
-    }
-    if (!response.ok || body?.state !== 'custody_acknowledged') {
-        const state = typeof body?.state === 'string' ? body.state : `http_${response.status}`;
-        const code = typeof body?.code === 'string' ? `:${body.code}` : '';
-        throw new Error(`[VK_REMOTE_DELIVERY_FAILED] Remote VK adapter did not acknowledge custody (${state}${code})`);
-    }
-
     const receipt = body.receipt && typeof body.receipt === 'object'
         ? (body.receipt as Record<string, unknown>)
         : null;
@@ -234,10 +234,13 @@ export async function deliverVkViaRemoteAdapter(
         : `https://vk.com/wall${objectId}`;
     const validKind = placement === 'clip' ? objectId.startsWith('clip-') : !objectId.startsWith('clip');
     if (!match || !validKind || publicUrl !== expectedUrl || match[1] !== config.accountId) {
-        throw new Error('[VK_REMOTE_DELIVERY_RECEIPT_INVALID] Remote VK adapter returned invalid publication receipt');
+        await report('receipt_invalid',response.status,diagnostic,'REMOTE_INVALID_RECEIPT');
+        return fail('[VK_REMOTE_DELIVERY_RECEIPT_INVALID] Remote VK adapter returned invalid publication receipt');
     }
 
+    await report('receipt_verified',response.status,diagnostic);
     return {
+        traceId,diagnostic,
         adapter: 'vk',
         deliveryMethod: 'vk_remote_adapter',
         publishedLink: publicUrl,

@@ -404,7 +404,7 @@ export function isToolAllowedForProfile(profile: McpCapabilityProfile, toolName:
     if(['ba_prepare_publication','ba_approve_publication','ba_publish_publication','ba_reconcile_publication'].includes(toolName))return profile==='owner'||profile==='publisher';
     if(['ba_media_upload_begin','ba_media_upload_part','ba_media_upload_status','ba_media_upload_complete','ba_media_upload_abort'].includes(toolName))return profile==='owner'||profile==='publisher';
     if(toolName==='ba_approve_owner_video')return profile==='owner'||profile==='publisher';
-    if(toolName==='ba_get_vk_remote_capabilities')return profile==='owner'||profile==='publisher';
+    if(toolName==='ba_get_vk_remote_capabilities'||toolName==='ba_get_publication_trace')return profile==='owner'||profile==='publisher';
     if(toolName==='ba_release_approved_vk_remote_task')return profile==='owner'||profile==='publisher';
     if(toolName==='ba_heartbeat_browser_preparation')return profile==='publisher';
     if (['ba_preview_owner_manual_publication_confirmation', 'ba_confirm_owner_manual_publication'].includes(toolName)) return profile === 'owner';

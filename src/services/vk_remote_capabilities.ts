@@ -4,7 +4,7 @@ import {resolveVkRemoteDeliveryConfig,extractNormalizedVkAccountId,type VkRemote
 const schema=z.object({protocol:z.literal('planner-delivery-capabilities/1'),provider:z.literal('vk'),projectId:z.number().int().positive(),
     accountId:z.string(),installationId:z.string(),buildSha256:z.string().regex(/^[a-f0-9]{64}$/),evidenceBasis:z.literal('self_reported_code'),
     formats:z.array(z.enum(['feed_image','clip_mp4'])).max(2),maxVideoBytes:z.number().int().positive().max(52428800),chromiumSandbox:z.boolean(),
-    mediaOriginsConfigured:z.boolean(),nativeSession:z.literal('NOT_CHECKED'),nativeClipPermission:z.literal('NOT_CHECKED'),publicationAuthorized:z.literal(false)}).strict();
+    traceProtocol:z.literal('publication-trace/1').optional(),mediaOriginsConfigured:z.boolean(),nativeSession:z.literal('NOT_CHECKED'),nativeClipPermission:z.literal('NOT_CHECKED'),publicationAuthorized:z.literal(false)}).strict();
 export type VkCapabilityFailureReason = 'ENDPOINT_UNSUPPORTED' | 'HTTP_STATUS' | 'EMPTY_RESPONSE' | 'RESPONSE_TOO_LARGE' | 'INVALID_JSON' | 'INVALID_REPORT' | 'SCOPE_MISMATCH' | 'TIMEOUT' | 'NETWORK_ERROR';
 /** Closed, secret-free diagnostics: never retain the original error, response body or URL. */
 export class VkCapabilityFailure extends Error {

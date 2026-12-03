@@ -1,3 +1,4 @@
+import {safePublicationTraceDetails} from '../../services/publication_trace';
 import { PublicationDiagnosticError, type PublicationDiagnostic } from '../../services/publication_diagnostics';
 import { diagnoseDirectPublicationError, projectDirectPublicationResult,
     projectSuccessfulTelegramTrace, sanitizeTelegramRouteTrace } from '../../services/direct_publication_error_diagnostics';
@@ -11,7 +12,7 @@ function diagnose(error: unknown): PublicationDiagnostic {
             : diagnoseDirectPublicationError(error);
     const trace = error !== null && typeof error === 'object' && 'routeTrace' in error
         ? sanitizeTelegramRouteTrace(error) : null;
-    return { ...diagnostic, ...(trace ? { route_trace: trace } : {}) };
+    return { ...diagnostic, ...safePublicationTraceDetails(error), ...(trace ? { route_trace: trace } : {}) };
 }
 
 /** Adapter-level operator boundary: safe errors/denials and safe Telegram fallback evidence, no provider retries. */

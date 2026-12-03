@@ -1,3 +1,4 @@
+import {persistPublicationTrace} from '../publication_trace';
 import { rejectVkDirectPublication } from '../vk_publication_route_contract';
 import { deliverVkViaRemoteAdapter, isVkRemoteDeliveryReady } from '../vk_remote_delivery.client';
 import prisma from '../../db';
@@ -90,7 +91,7 @@ export class VkPublisher {
         idempotencyKey: string;
     }) {
         if (isVkRemoteDeliveryReady(params.projectId, params.channel?.config)) {
-            return deliverVkViaRemoteAdapter(params);
+            return deliverVkViaRemoteAdapter(params,{onTrace:event=>persistPublicationTrace(prisma,event)});
         }
         rejectVkDirectPublication();
         const text = typeof params.text === 'string' ? params.text.trim() : '';

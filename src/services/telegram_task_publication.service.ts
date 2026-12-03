@@ -1,3 +1,4 @@
+import {wrapPublicationTraceError} from './publication_trace';
 import {assertVkRemoteRelease} from './vk_remote_owner_release.service';
 import { isVkPublicationPlatform, vkPublicationAdapterRequired } from './vk_publication_route_contract';
 import { isVkRemoteDeliveryReady } from './vk_remote_delivery.client';
@@ -426,7 +427,7 @@ export class TelegramTaskPublicationService {
         } catch (error: any) {
             await this.markUncertain(db, task, prepared.channelType, delivery, idempotencyKey, error?.message || error);
             const code = prepared.channelType === 'telegram' ? 'TELEGRAM_PUBLICATION_UNCERTAIN' : 'VK_PUBLICATION_UNCERTAIN';
-            throw new Error(`[${code}] ${error?.message || error || 'Provider result is unknown'}`);
+            throw wrapPublicationTraceError(`[${code}] ${error?.message || error || 'Provider result is unknown'}`,error);
         }
 
         const publishedLink = providerResult.publishedLink || null;

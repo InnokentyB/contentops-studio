@@ -22,7 +22,7 @@ test('Publisher tool returns only closed diagnostics and never raw failure detai
  const capabilities=require('../../src/services/vk_remote_capabilities.ts');
  const {registerVkRemoteCapabilitiesTools}=require('../../src/mcp/tools/vk_remote_capabilities_tools.ts');
  const original=capabilities.getVkRemoteCapabilities;let execute;
- registerVkRemoteCapabilitiesTools({registerTool(name,options,handler){assert.equal(name,'ba_get_vk_remote_capabilities');assert.equal(options.annotations.readOnlyHint,true);execute=handler;}},null);
+ registerVkRemoteCapabilitiesTools({registerTool(name,options,handler){assert.equal(options.annotations.readOnlyHint,true);if(name==='ba_get_vk_remote_capabilities')execute=handler;}},null);
  try{
   for(const failure of [new capabilities.VkCapabilityFailure('HTTP_STATUS',404),new Error('CANARY_SECRET https://secret.invalid')]){
    capabilities.getVkRemoteCapabilities=async()=>{throw failure;};
