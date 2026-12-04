@@ -6,6 +6,7 @@ import { publishDirect } from './mcp_publication/direct_publish';
 import { UNIFIED_APPROVE_COMMAND } from './unified_publication_contract';
 import type { UnifiedDispatchOutcome, UnifiedPublicationDeps, UnifiedTaskRecord } from './unified_publication.service';
 import type { Prisma } from '@prisma/client';
+import {reconcileVerifiedVkPublication} from './vk_verified_reconciliation';
 
 function createDeps(client: Prisma.TransactionClient | typeof prisma): UnifiedPublicationDeps {
     return {
@@ -24,7 +25,7 @@ function createDeps(client: Prisma.TransactionClient | typeof prisma): UnifiedPu
                 where: { id: taskId, project_id: projectId },
                 include: { channel: true, selected_asset: true, publication_fact: true },
             });
-            return row as UnifiedTaskRecord | null;
+            return row?{...row,publication_fact:row.publication_fact?{...row.publication_fact,permalink:row.publication_fact.public_url}:null} as UnifiedTaskRecord:null;
         },
         async isAdapterReady(projectId, task) {
             if (!task.channel || !task.channel.is_active) return false;
@@ -103,10 +104,14 @@ function createDeps(client: Prisma.TransactionClient | typeof prisma): UnifiedPu
             return { outcome: permalink ? 'published' : 'uncertain_after_submit', permalink };
         },
         async recordManualReconciliation(projectId, taskId, permalink) {
-            await client.contentItem.updateMany({
-                where: { id: taskId, project_id: projectId },
+            const task=await client.contentItem.findFirst({where:{id:taskId,project_id:projectId},select:{channel:{select:{type:true}}}});
+            if(!task?.channel)throw Error('[PUBLICATION_TASK_NOT_FOUND]');
+            if(task.channel?.type==='vk')throw Error('[CANONICAL_FACT_RECONCILIATION_REQUIRED] Verified VK canonical fact lifecycle is required; task status/link cannot substitute for a fact');
+            const changed=await client.contentItem.updateMany({
+                where: { id: taskId, project_id: projectId, channel:{type:{not:'vk'}} },
                 data: { published_link: permalink, status: 'published' },
             });
+            if(changed.count!==1)throw Error('[CANONICAL_FACT_RECONCILIATION_REQUIRED] Channel binding changed; no publication success recorded');
             return { id: taskId, permalink };
         },
         async reconcileRemoteAbsent(task) {
@@ -118,6 +123,10 @@ function createDeps(client: Prisma.TransactionClient | typeof prisma): UnifiedPu
                 });
             }
             return { resolved: false, previousState: null };
+        },
+        async reconcileVerifiedRemote(task,traceId,claimedPublicUrl,actorId){
+            if(task.channel?.type!=='vk')throw Error('[VK_VERIFICATION_UNAVAILABLE]');
+            return reconcileVerifiedVkPublication({projectId:task.project_id,taskId:task.id,traceId,claimedPublicUrl,actorId});
         },
     };
 }

@@ -1,0 +1,437 @@
+diff --git a/docs/tdpd/publication-tracing/READBACK-RESULTS.md b/docs/tdpd/publication-tracing/READBACK-RESULTS.md
+new file mode 100644
+index 00000000..7aeab373
+--- /dev/null
++++ b/docs/tdpd/publication-tracing/READBACK-RESULTS.md
+@@ -0,0 +1,11 @@
++# Readback-only correction for review
++
++Original submitted attempt is held uncertain; no retry/publication or native Dzen operation was performed during this repair. The trace proves readback failure after one Submit, not its exact underlying Playwright error. A linked task's owner-reported wall URL is not native Clip identity or a canonical fact.
++
++RED: actual native-ID projection missed routed Clip URLs and admitted a foreign origin; actual adapter failed to return current/routed identity and stopped after a synthetic navigation interruption. One-upload/one-Submit scenarios reproduced the missing behavior. Non-transient failure retained no receipt.
++
++GREEN:81 focused existing journal/runtime/recovery/storage/fencing/trace/navigation/readback and actual Planner HTTP integration scenarios PASS; TypeScript provider compile PASS. Helper accepts only fixed VK origins and exact owner Clip IDs; wall/video/foreign/tracking URLs are rejected and query secrets discarded. Current browser URL is considered, DOM read failure is not converted into empty inventory, and only explicit interrupted readonly navigation may repeat inside the existing bounded loop. Upload/Submit never repeat. No new native reconciliation endpoint is introduced.
++
++Provider quality gate7096/7096 existing baseline,nohardstopsPASS. All runs Docker-only synthetic, no real provider/browser. No production deployment or verification of the currently reported wall URL is claimed. Native observation and real canonical reconciliation require the separate reviewed boundary described in the Planner proposal. Do not execute another send to test this patch.
++
++4Dec bounded verification extension:91 synthetic scenarios pass in the complete provider/recovery/readback/HTTP suite. Original native submit identity is mandatory for automatic proof. Legacy attempts without it remain unresolved, not re-sent. Native source and canonical completion are tested with isolated data; no production provider success or owner UAT is claimed by this engineering record. Exact commands/results are retained in the companion Planner release evidence.
+diff --git a/services/provider-delivery/README.md b/services/provider-delivery/README.md
+index 468d568b..0a93b917 100644
+--- a/services/provider-delivery/README.md
++++ b/services/provider-delivery/README.md
+@@ -55,3 +55,11 @@ canonical PostgreSQL transactions, exact target browser sandbox,30min resource
+ envelope, protected backup/restore, independent final code review, supported
+ send-disabled VibeHosting deployment, permitted no-send readback, sole Ops cutover
+ and explicit owner UAT. No synthetic PASS clears provider/tool denial.
++
++### Original VK Clip verification
++
++Authenticated `POST /verify-publication` (or the existing multi-provider prefix) accepts the original validated `binding`, its `traceId`, and optionally `claimedPublicUrl` as an observation hint. It acquires the same browser mutex and uses only the existing profile. It never calls deliver, composer, upload, Submit, absence recovery or journal reset. Fixed native VK URLs, bounded DOM reads and a45s observation deadline apply. Browser cleanup precedes the response; cleanup failure quarantines custody.
++
++`vk-publication-verification.ts` requires retained original submit identity plus native exact Clip readback for VERIFIED. Community Clips listing and a playable canonical Clip are both checked by `vk-native-observation.ts`; a wall number is never promoted into Clip identity. Missing original identity returns NEEDS_OWNER_ATTESTATION even if a candidate can be seen. Unknown paging never proves absence. No fact/receipt custody is changed by this endpoint; the Planner owns the guarded canonical writer and receipt_verified audit. Confirmation-time basis is declared explicitly.
++
++Synthetic acceptance: `node --test tests/tdpd/vk-publication-verification.test.cjs` in the reviewed Docker checks environment. Provider rollout requires the compatible Planner verifier/capability schema first, preserved journal/profile backup and the existing registered-container rollback procedure. No new profile, key, task, generation, installation or consumer is authorized.
+diff --git a/services/provider-delivery/src/capabilities.ts b/services/provider-delivery/src/capabilities.ts
+index 179041a7..01f36f69 100644
+--- a/services/provider-delivery/src/capabilities.ts
++++ b/services/provider-delivery/src/capabilities.ts
+@@ -13,7 +13,7 @@ export function registerDeliveryCapabilities(
+ ): void {
+     const hash = createHash('sha256');
+     const ext = __filename.slice(__filename.lastIndexOf('.'));
+-    for (const name of ['runtime', 'runner', 'contract', 'vk-browser-adapter', 'vk-media-download', 'dzen-browser-adapter', 'journal', 'delivery-trace', 'trace-route', 'reconcile-route', 'clip-processing', 'capabilities']) {
++    for (const name of ['runtime', 'runner', 'contract', 'vk-browser-adapter', 'vk-media-download', 'dzen-browser-adapter', 'journal', 'delivery-trace', 'trace-route', 'reconcile-route', 'clip-processing', 'vk-clip-readback', 'vk-publication-verification', 'vk-native-observation', 'vk-verification-route', 'capabilities']) {
+         hash.update(readFileSync(join(__dirname, name + ext)));
+     }
+     const buildSha256 = hash.digest('hex');
+@@ -50,6 +50,7 @@ export function registerDeliveryCapabilities(
+             maxVideoBytes: 52428800,
+             chromiumSandbox: true,
+             traceProtocol:'publication-trace/1',
++            verificationProtocol:'planner-vk-publication-verification/1',
+             mediaOriginsConfigured: vkClipMediaOrigins().length > 0,
+             nativeSession: 'NOT_CHECKED',
+             nativeClipPermission: 'NOT_CHECKED',
+diff --git a/services/provider-delivery/src/delivery-trace.ts b/services/provider-delivery/src/delivery-trace.ts
+index 15c590f4..313e1612 100644
+--- a/services/provider-delivery/src/delivery-trace.ts
++++ b/services/provider-delivery/src/delivery-trace.ts
+@@ -3,7 +3,7 @@ import { z } from 'zod';
+ import type { DeliveryBinding } from './contract';
+ export const deliveryPhase = z.enum(['admission', 'adapter', 'media_download', 'browser_launch', 'session_check', 'inventory_before', 'composer_open', 'clip_menu', 'video_upload', 'caption_wait', 'caption_fill', 'processing_wait', 'submit_control', 'submit_click', 'readback', 'mutation_intent', 'submit_intent', 'receipt_store', 'custody', 'cleanup', 'completed']);
+ export type DeliveryPhase = z.infer<typeof deliveryPhase>;
+-const codes = ['RPD_OK', 'RPD_OPERATION_FAILED', 'RPD_BROWSER_LAUNCH', 'RPD_DEADLINE', 'RPD_CANCELLED', 'RPD_RECOVERY', 'RPD_STORAGE', 'RPD_RECEIPT', 'RPD_RECEIPT_CONFLICT', 'RPD_CLEANUP_FAILED', 'RPD_LOGIN_REQUIRED', 'RPD_CHALLENGE_REQUIRED', 'RPD_VK_READBACK_MISSING', 'RPD_VK_CLIP_READBACK_MISSING', 'RPD_VK_VIDEO_REQUIRED', 'RPD_VK_TEXT', 'RPD_MEDIA_ORIGIN', 'RPD_MEDIA_SIZE', 'RPD_MEDIA_TYPE', 'RPD_MEDIA_FETCH', 'RPD_TRACE_OVERFLOW', 'RPD_TRACE_PHASE', 'RPD_TRACE_STORAGE', 'RPD_VK_PROCESSING_NOT_READY', 'RPD_UI_TIMEOUT', 'RPD_VIDEO_ORIGIN', 'RPD_VIDEO_FETCH', 'RPD_VIDEO_SIZE', 'RPD_VIDEO_TYPE', 'RPD_IMAGE_URL', 'RPD_IMAGE_FETCH', 'RPD_IMAGE_SIZE'] as const;
++const codes = ['RPD_OK', 'RPD_OPERATION_FAILED', 'RPD_BROWSER_LAUNCH', 'RPD_DEADLINE', 'RPD_CANCELLED', 'RPD_RECOVERY', 'RPD_STORAGE', 'RPD_RECEIPT', 'RPD_RECEIPT_CONFLICT', 'RPD_CLEANUP_FAILED', 'RPD_LOGIN_REQUIRED', 'RPD_CHALLENGE_REQUIRED', 'RPD_VK_READBACK_MISSING', 'RPD_VK_CLIP_READBACK_MISSING', 'RPD_VK_CLIP_READBACK_NAVIGATION_FAILED', 'RPD_VK_CLIP_READBACK_DOM_FAILED', 'RPD_VK_VIDEO_REQUIRED', 'RPD_VK_TEXT', 'RPD_MEDIA_ORIGIN', 'RPD_MEDIA_SIZE', 'RPD_MEDIA_TYPE', 'RPD_MEDIA_FETCH', 'RPD_TRACE_OVERFLOW', 'RPD_TRACE_PHASE', 'RPD_TRACE_STORAGE', 'RPD_VK_PROCESSING_NOT_READY', 'RPD_UI_TIMEOUT', 'RPD_VIDEO_ORIGIN', 'RPD_VIDEO_FETCH', 'RPD_VIDEO_SIZE', 'RPD_VIDEO_TYPE', 'RPD_IMAGE_URL', 'RPD_IMAGE_FETCH', 'RPD_IMAGE_SIZE'] as const;
+ export const deliveryCode = z.enum(codes);
+ export function safeDeliveryCode(error: unknown): z.infer<typeof deliveryCode> {
+     if (error instanceof Error && error.name === 'TimeoutError') return 'RPD_UI_TIMEOUT';
+diff --git a/services/provider-delivery/src/journal.ts b/services/provider-delivery/src/journal.ts
+index 1b2632c7..e7181316 100644
+--- a/services/provider-delivery/src/journal.ts
++++ b/services/provider-delivery/src/journal.ts
+@@ -203,6 +203,16 @@ export class DeliveryJournal<R extends ReceiptDocument = DeliveryReceipt> {
+         if(events.some(e=>e.projectId!==this.scope.projectId||e.provider!==this.scope.provider||e.taskId!==taskId||e.traceId!==traceId))throw Error('RPD_SCOPE');
+         return{events};
+     }
++    /** Original submitted record only; inspection never reclaims, archives or resets custody. */
++    submittedForVerification(input:DeliveryBinding,traceId:string):JournalRecord<R> {
++        this.ensureOpen();
++        if(this.quarantined()||input.provider!=='vk'||traceId!==deliveryTraceId(input))throw Error('RPD_RECOVERY');
++        const record=this.required(input);
++        if(!['submit_intent','uncertain','receipt','acknowledged'].includes(record.state))throw Error('RPD_RECOVERY');
++        const trace=this.readTrace(input.taskId,traceId);
++        if(!trace?.events.some(event=>event.submitIntent&&event.attemptId===input.attemptId))throw Error('RPD_RECOVERY');
++        return record;
++    }
+     /** Owner-confirmed absence retains original custody; prepared needs exact retained no-mutation proof. */
+     resolveAbsent(taskId:number):{resolved:boolean;previousState:string|null}{
+         this.ensureOpen();if(this.quarantined())throw Error('RPD_QUARANTINED');
+diff --git a/services/provider-delivery/src/runtime.ts b/services/provider-delivery/src/runtime.ts
+index d0c17570..425b9d3d 100644
+--- a/services/provider-delivery/src/runtime.ts
++++ b/services/provider-delivery/src/runtime.ts
+@@ -1,4 +1,5 @@
+ import {registerTraceRoute} from './trace-route';
++import {registerVkVerificationRoute} from './vk-verification-route';
+ import {registerAbsentRecoveryRoute} from './reconcile-route';
+ import {registerDeliveryCapabilities} from './capabilities';
+ import {lstatSync, realpathSync, statfsSync} from 'node:fs';
+@@ -125,6 +126,12 @@ export async function startActiveRuntime(input: ActiveRuntimeConfig, options: Ru
+         });
+         registerDeliveryCapabilities(app, config);
+         registerTraceRoute(app,'',config.scope,config.authTokenSha256,journal);
++        if(adapter instanceof VkBrowserDeliveryAdapter)registerVkVerificationRoute(app,'',{
++            scope:config.scope,authTokenSha256:config.authTokenSha256,journal,
++            async withBrowser(action){if(browserBusy||runner.active)throw Error('RPD_BROWSER_BUSY');browserBusy=true;try{return await action();}finally{browserBusy=false;}},
++            observe:(target,signal,deadline)=>adapter.observePublication(config.scope.accountId,target,signal,deadline),
++            stop:()=>adapter.stop(),
++        });
+         app.get('/session-status', async (request, reply) => {
+             if (!verifyBearerToken(request.headers.authorization, config.authTokenSha256)) {
+                 return reply.code(401).header('cache-control', 'no-store').send({code: 'RPD_UNAUTHORIZED'});
+@@ -258,6 +265,13 @@ export async function startMultiActiveRuntime(
+ 
+     const registerSlotRoutes = (slot: MultiProviderSlot, prefix: string): void => {
+         registerTraceRoute(app,prefix,slot.config.scope,slot.config.authTokenSha256,slot.journal);
++        const vkAdapter=slot.adapter;
++        if(vkAdapter instanceof VkBrowserDeliveryAdapter)registerVkVerificationRoute(app,prefix,{
++            scope:slot.config.scope,authTokenSha256:slot.config.authTokenSha256,journal:slot.journal,
++            async withBrowser(action){if(browserBusy||slots.some(s=>s.runner.active))throw Error('RPD_BROWSER_BUSY');browserBusy=true;try{return await action();}finally{browserBusy=false;}},
++            observe:(target,signal,deadline)=>vkAdapter.observePublication(slot.config.scope.accountId,target,signal,deadline),
++            stop:()=>vkAdapter.stop(),
++        });
+         registerAbsentRecoveryRoute(app,prefix,{scope:slot.config.scope,authTokenSha256:slot.config.authTokenSha256,journal:slot.journal,isBusy:()=>browserBusy||slot.runner.active});
+         registerDeliveryCapabilities(app, slot.config, `${prefix}/capabilities`);
+ 
+diff --git a/services/provider-delivery/src/vk-browser-adapter.ts b/services/provider-delivery/src/vk-browser-adapter.ts
+index 9376344e..f703f81c 100644
+--- a/services/provider-delivery/src/vk-browser-adapter.ts
++++ b/services/provider-delivery/src/vk-browser-adapter.ts
+@@ -1,5 +1,6 @@
+ import type {DeliveryPhase} from './delivery-trace';
+ import {waitForClipReady} from './clip-processing';
++import {extractNativeClipIds,isReadbackNavigationInterruption} from './vk-clip-readback';
+ import {downloadVkClip} from './vk-media-download';
+ import {mkdirSync, writeFileSync, unlinkSync} from 'node:fs';
+ import {join} from 'node:path';
+@@ -7,6 +8,8 @@ import {randomBytes} from 'node:crypto';
+ import {chromium, type BrowserContext, type Page} from 'playwright';
+ import {checkedReceipt, type DeliveryPackage, type DeliveryReceipt, type ReceiptCodec} from './contract';
+ import type {DeliveryAdapter} from './runner';
++import {observeNativeClip} from './vk-native-observation';
++import type {NativeClipSighting} from './vk-publication-verification';
+ 
+ export const vkReceiptCodec: ReceiptCodec<DeliveryReceipt> = {
+     id: 'rpd-vk-browser-v1',
+@@ -57,17 +60,11 @@ async function downloadBoundedImage(imageUrl: string, signal: AbortSignal): Prom
+ 
+ 
+ async function readLatestClipIds(page: Page, ownerId: string): Promise<Set<string>> {
+-    const escaped = ownerId.replace('-', '\\-');
+-    const re = new RegExp(`/clip(${escaped}_\\d+)`);
+-    const hrefs = await page.locator(`a[href*="/clip${ownerId}_"]`).evaluateAll(
+-        els => els.map(el => el.getAttribute('href') ?? ''),
+-    ).catch(() => [] as string[]);
+-    const ids = new Set<string>();
+-    for (const href of hrefs) {
+-        const m = re.exec(href);
+-        if (m) ids.add(`clip${m[1]}`);
+-    }
+-    return ids;
++    let hrefs:string[];
++    try{hrefs = await page.locator('a[href]').evaluateAll(
++        els => els.slice(0,512).map(el => el.getAttribute('href') ?? ''),
++    );}catch{throw Error('RPD_VK_CLIP_READBACK_DOM_FAILED');}
++    return extractNativeClipIds([page.url(),...hrefs],ownerId);
+ }
+ 
+ async function readLatestWallPostIds(page: Page, ownerId: string): Promise<Set<string>> {
+@@ -104,6 +101,19 @@ export class VkBrowserDeliveryAdapter implements DeliveryAdapter {
+         return this.context;
+     }
+ 
++    /** Reuse the registered persistent profile; never interact with publication controls. */
++    async observePublication(accountId:string,target:string,signal:AbortSignal,deadline:number):Promise<NativeClipSighting|null> {
++        if(signal.aborted)throw Error('RPD_CANCELLED');
++        const ctx=await this.launchContext();
++        let closeFailed=false,closing:Promise<void>|undefined;
++        const abort=():void=>{closing=ctx.close().catch(()=>{closeFailed=true;});};
++        signal.addEventListener('abort',abort,{once:true});
++        try{
++            if(signal.aborted)throw Error('RPD_CANCELLED');
++            return await observeNativeClip(ctx.pages()[0]??await ctx.newPage(),accountId,target,deadline,signal);
++        }finally{signal.removeEventListener('abort',abort);await closing;await this.stop();if(closeFailed)throw Error('RPD_CLEANUP_FAILED');}
++    }
++
+     async checkSession(accountId: string): Promise<{authenticated: boolean; challengeRequired: boolean; url: string}> {
+         const {url} = clubUrlFromAccountId(accountId);
+         try {
+@@ -319,7 +329,8 @@ export class VkBrowserDeliveryAdapter implements DeliveryAdapter {
+                     if (!beforeClipIds.has(id)) { publishedClipId = id; break; }
+                 }
+                 if (publishedClipId) break;
+-                await page.goto(clipsUrl, {waitUntil: 'domcontentloaded', timeout: 30000});
++                try{await page.goto(clipsUrl, {waitUntil: 'domcontentloaded', timeout: 30000});}
++                catch(error:unknown){if(signal.aborted)throw Error('RPD_CANCELLED');if(isReadbackNavigationInterruption(error))continue;if(error instanceof Error&&error.name==='TimeoutError')throw error;throw Error('RPD_VK_CLIP_READBACK_NAVIGATION_FAILED');}
+                 const afterIds = await readLatestClipIds(page, ownerId);
+                 for (const id of afterIds) {
+                     if (!beforeClipIds.has(id)) { publishedClipId = id; break; }
+@@ -347,7 +358,7 @@ export class VkBrowserDeliveryAdapter implements DeliveryAdapter {
+         const ctx = this.context;
+         this.context = null;
+         if (ctx) {
+-            await ctx.close().catch(() => {});
++            try{await ctx.close();}catch{throw Error('RPD_CLEANUP_FAILED');}
+         }
+     }
+ }
+diff --git a/services/provider-delivery/src/vk-clip-readback.ts b/services/provider-delivery/src/vk-clip-readback.ts
+new file mode 100644
+index 00000000..392a0ffe
+--- /dev/null
++++ b/services/provider-delivery/src/vk-clip-readback.ts
+@@ -0,0 +1,19 @@
++/** Native Clip identity only; a wall/video URL is never promoted into Clip evidence. */
++export function extractNativeClipIds(hrefs:readonly string[],ownerId:string):Set<string> {
++    if(!/^-[1-9]\d{0,18}$/.test(ownerId))throw Error('RPD_VK_ACCOUNT_INVALID');
++    const ids=new Set<string>();
++    for(const href of hrefs.slice(0,513)){
++        if(typeof href!=='string'||href.length>4096||!URL.canParse(href,'https://vk.com'))continue;
++        const url=new URL(href,'https://vk.com');
++        if(url.protocol!=='https:'||url.username||url.password||url.port||!['vk.com','vk.ru','www.vk.com','www.vk.ru'].includes(url.hostname))continue;
++        const values=[url.pathname.slice(1)];
++        if(/^\/clips(?:\/|$)/.test(url.pathname))values.push(url.searchParams.get('z')??'');
++        for(const value of values){const match=/^clip(-[1-9]\d*)_([1-9]\d*)(?:\/|$)/.exec(value);if(match&&match[1]===ownerId)ids.add(`clip${match[1]}_${match[2]}`);}
++    }
++    return ids;
++}
++
++/** A transient read navigation may repeat; upload and Submit are never retried here. */
++export function isReadbackNavigationInterruption(error:unknown):boolean {
++    return error instanceof Error&&/net::ERR_ABORTED|navigation.*interrupted by another navigation/i.test(error.message);
++}
+diff --git a/services/provider-delivery/src/vk-native-observation.ts b/services/provider-delivery/src/vk-native-observation.ts
+new file mode 100644
+index 00000000..7a805f96
+--- /dev/null
++++ b/services/provider-delivery/src/vk-native-observation.ts
+@@ -0,0 +1,45 @@
++import type {Page} from 'playwright';
++import {extractNativeClipIds} from './vk-clip-readback';
++import type {NativeClipSighting} from './vk-publication-verification';
++/** Closed, community-bound URL projection; wall identity is never treated as Clip identity. */
++export function nativeObservationTarget(raw:string,accountId:string):string {
++    if(!/^-[1-9]\d{0,18}$/.test(accountId)||!URL.canParse(raw))throw Error('RPD_INVALID');
++    const url=new URL(raw);
++    if(url.protocol!=='https:'||url.username||url.password||url.port||url.search||url.hash
++        ||!['vk.com','vk.ru','www.vk.com','www.vk.ru'].includes(url.hostname))throw Error('RPD_INVALID');
++    const match=/^\/(clip|wall)(-[1-9]\d*)_([1-9]\d*)$/.exec(url.pathname);
++    if(!match||match[2]!==accountId)throw Error('RPD_SCOPE');
++    return `https://vk.com${url.pathname}`;
++}
++/** Only native navigation/DOM reads. No composer, upload, API, input, click or provider mutation. */
++export async function observeNativeClip(page:Page,accountId:string,target:string,deadline:number,signal:AbortSignal):Promise<NativeClipSighting|null> {
++    const remaining=():number=>{if(signal.aborted||Date.now()>=deadline)throw Error('RPD_DEADLINE');return Math.min(12000,deadline-Date.now());};
++    const visit=async(url:string):Promise<void>=>{
++        await page.goto(url,{waitUntil:'domcontentloaded',timeout:remaining()});
++        const body=await page.locator('body').first().innerText({timeout:remaining()});
++        if(/\/login(?:\?|$)|\/challenge\.html/.test(page.url())||/проверяем, что вы не робот|verify.*human|captcha/i.test(body))throw Error('RPD_CHALLENGE_REQUIRED');
++        if(await page.locator('input[type="password"]').first().isVisible())throw Error('RPD_LOGIN_REQUIRED');
++    };
++    const safe=nativeObservationTarget(target,accountId);
++    await visit(safe);
++    let candidates=extractNativeClipIds([safe],accountId);
++    if(safe.includes('/wall')){
++        const wallId=new URL(safe).pathname.slice('/wall'.length);
++        const container=page.locator(`[id="post${wallId}"]`);
++        const hrefs=await container.locator('a[href]').evaluateAll(els=>els.slice(0,256).map(el=>el.getAttribute('href')??''));
++        candidates=extractNativeClipIds(hrefs,accountId);
++    }
++    if(candidates.size!==1)return null;
++    const objectId=[...candidates][0],publicUrl=`https://vk.com/${objectId}`;
++    await visit(`https://vk.com/clips/club${accountId.slice(1)}`);
++    const listed=await page.locator('a[href]').evaluateAll(els=>els.slice(0,512).map(el=>el.getAttribute('href')??''));
++    if(!extractNativeClipIds(listed,accountId).has(objectId))return null;
++    await visit(publicUrl);
++    if(!extractNativeClipIds([page.url()],accountId).has(objectId))return null;
++    remaining();
++    const video=page.locator('video').first();
++    if(!await video.isVisible())return null;
++    const playable=await video.evaluate(el=>el instanceof HTMLVideoElement&&Number.isFinite(el.duration)&&el.duration>0&&el.readyState>=1);
++    remaining();
++    return playable?{objectId,publicUrl}:null;
++}
+diff --git a/services/provider-delivery/src/vk-publication-verification.ts b/services/provider-delivery/src/vk-publication-verification.ts
+new file mode 100644
+index 00000000..ddb22351
+--- /dev/null
++++ b/services/provider-delivery/src/vk-publication-verification.ts
+@@ -0,0 +1,32 @@
++import {checkedReceipt,type DeliveryBinding,type DeliveryReceipt} from './contract';
++import type {DeliveryJournal} from './journal';
++import {extractNativeClipIds} from './vk-clip-readback';
++export interface NativeClipSighting {objectId:string;publicUrl:string}
++export interface ClipVerification {
++    state:'VERIFIED'|'NEEDS_OWNER_ATTESTATION'|'IDENTITY_UNCONFIRMED';
++    retryAllowed:false;
++    receipt?:DeliveryReceipt;
++    timestampBasis?:'confirmation_time';
++    observed?:NativeClipSighting;
++}
++/** Provider reads cannot promote caption, wall ID or a caller's URL into original upload identity. */
++export async function verifySubmittedClip(
++    journal:DeliveryJournal<DeliveryReceipt>,binding:DeliveryBinding,traceId:string,
++    observe:(originalObjectId:string|undefined)=>Promise<NativeClipSighting|null>,
++):Promise<ClipVerification> {
++    const record=journal.submittedForVerification(binding,traceId);
++    const originalObjectId=record.submitObservation?.objectId;
++    const seen=await observe(originalObjectId);
++    const valid=seen&&extractNativeClipIds([seen.publicUrl],binding.accountId).has(seen.objectId)
++        &&seen.publicUrl===`https://vk.com/${seen.objectId}`;
++    const observed=valid?seen:undefined;
++    if(!originalObjectId)return{state:'NEEDS_OWNER_ATTESTATION',retryAllowed:false,...(observed?{observed}:{})};
++    if(!observed||observed.objectId!==originalObjectId)return{state:'IDENTITY_UNCONFIRMED',retryAllowed:false};
++    // Re-read after the bounded browser observation to reject any original-binding change.
++    const retained=journal.submittedForVerification(binding,traceId);
++    if(retained.submitObservation?.objectId!==originalObjectId)throw Error('RPD_BINDING_CONFLICT');
++    const receipt=checkedReceipt({attemptId:binding.attemptId,generation:binding.generation,
++        packageDigest:binding.packageDigest,objectId:observed.objectId,publicUrl:observed.publicUrl,
++        publishedAt:new Date().toISOString()},binding);
++    return{state:'VERIFIED',retryAllowed:false,receipt,timestampBasis:'confirmation_time',observed};
++}
+diff --git a/services/provider-delivery/src/vk-verification-route.ts b/services/provider-delivery/src/vk-verification-route.ts
+new file mode 100644
+index 00000000..eaeb9cb6
+--- /dev/null
++++ b/services/provider-delivery/src/vk-verification-route.ts
+@@ -0,0 +1,53 @@
++import type {FastifyInstance} from 'fastify';
++import {z} from 'zod';
++import {bindingSchema,type DeliveryReceipt,type DeliveryScope} from './contract';
++import type {DeliveryJournal} from './journal';
++import {verifyBearerToken} from './runtime-config';
++import {verifySubmittedClip,type NativeClipSighting} from './vk-publication-verification';
++import {nativeObservationTarget} from './vk-native-observation';
++const schema=z.object({binding:bindingSchema,traceId:z.string().regex(/^[a-f0-9]{32}$/),claimedPublicUrl:z.string().max(2048).optional()}).strict();
++interface Options {
++    scope:DeliveryScope;authTokenSha256:string;journal:DeliveryJournal<DeliveryReceipt>;
++    withBrowser<T>(action:()=>Promise<T>):Promise<T>;
++    observe(target:string,signal:AbortSignal,deadline:number):Promise<NativeClipSighting|null>;
++    stop():Promise<void>;
++}
++/** Authenticated original-attempt verification only. No submit, absence, reset or new attempt. */
++export function registerVkVerificationRoute(app:FastifyInstance,prefix:string,options:Options):void {
++    if(options.scope.provider!=='vk')return;
++    app.post(`${prefix}/verify-publication`,async(request,reply)=>{
++        reply.header('cache-control','no-store');
++        if(!verifyBearerToken(request.headers.authorization,options.authTokenSha256))return reply.code(401).send({code:'RPD_UNAUTHORIZED'});
++        let value:unknown;try{value=typeof request.body==='string'?JSON.parse(request.body):request.body;}catch{return reply.code(400).send({code:'RPD_INVALID'});}
++        const checked=schema.safeParse(value);if(!checked.success)return reply.code(400).send({code:'RPD_INVALID'});
++        const {binding,traceId,claimedPublicUrl}=checked.data;
++        try{
++            options.journal.submittedForVerification(binding,traceId);
++            if(claimedPublicUrl)nativeObservationTarget(claimedPublicUrl,options.scope.accountId);
++            const result=await options.withBrowser(async()=>{
++                const controller=new AbortController(),deadline=Date.now()+45000;
++                const timer=setTimeout(()=>controller.abort(),45000);
++                try{
++                    const result=await verifySubmittedClip(options.journal,binding,traceId,async original=>{
++                        const target=original?`https://vk.com/${original}`:claimedPublicUrl;
++                        if(!target)return null;
++                        return options.observe(target,controller.signal,deadline);
++                    });
++                    if(controller.signal.aborted)throw Error('RPD_DEADLINE');
++                    return result;
++                }catch(error:unknown){
++                    if(error instanceof Error&&error.message==='RPD_CLEANUP_FAILED')options.journal.quarantine();
++                    throw error;
++                }finally{
++                    clearTimeout(timer);controller.abort();
++                    try{await options.stop();}catch{options.journal.quarantine();throw Error('RPD_CLEANUP_FAILED');}
++                }
++            });
++            return reply.send({protocol:'planner-vk-publication-verification/1',binding,traceId,...result,nativeReadOnly:true,collectionComplete:false});
++        }catch(error:unknown){
++            if(error instanceof Error&&error.message==='RPD_CLEANUP_FAILED')options.journal.quarantine();
++            const code=error instanceof Error&&['RPD_BROWSER_BUSY','RPD_LOGIN_REQUIRED','RPD_CHALLENGE_REQUIRED','RPD_DEADLINE','RPD_SCOPE','RPD_BINDING_CONFLICT','RPD_RECOVERY'].includes(error.message)?error.message:'RPD_VERIFICATION_UNAVAILABLE';
++            return reply.code(409).send({code,retryAllowed:false});
++        }
++    });
++}
+diff --git a/tests/tdpd/vk-clip-readback.test.cjs b/tests/tdpd/vk-clip-readback.test.cjs
+new file mode 100644
+index 00000000..397eceb9
+--- /dev/null
++++ b/tests/tdpd/vk-clip-readback.test.cjs
+@@ -0,0 +1,28 @@
++const test=require('node:test'),assert=require('node:assert/strict');require('ts-node/register/transpile-only');
++const{extractNativeClipIds}=require('../../services/provider-delivery/src/vk-clip-readback.ts');
++test('Readback recognizes native direct and routed Clip identities without retaining query secrets',()=>{
++ const ids=extractNativeClipIds(['/clip-7654321_7','https://vk.com/clips/club7654321?z=clip-7654321_42%2FCANARY_PRIVATE','https://vk.ru/clips?z=clip-7654321_43%2FCANARY_PRIVATE'],'-7654321');
++ assert.deepEqual([...ids],['clip-7654321_7','clip-7654321_42','clip-7654321_43']);assert.ok(!JSON.stringify([...ids]).includes('CANARY'));
++});
++test('Foreign account/origin, feed wall, arbitrary tracking route and video are not Clip evidence',()=>{
++ assert.deepEqual([...extractNativeClipIds(['https://foreign.invalid/clip-7654321_42','/clip-76543210_42','/wall-7654321_39','/video-7654321_42','https://vk.com/away.php?z=clip-7654321_42'],'-7654321')],[]);
++});
++async function adapterScenario(mode){
++ const fs=require('node:fs'),root=fs.mkdtempSync('/tmp/clip-readback-'),priorFetch=global.fetch,priorHosts=process.env.RPD_MEDIA_ALLOWED_HOSTS;
++ process.env.RPD_MEDIA_ALLOWED_HOSTS='pub-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.r2.dev';const bytes=Buffer.alloc(32);bytes.write('ftyp',4);global.fetch=async()=>new Response(bytes,{headers:{'content-type':'video/mp4'}});
++ const{VkBrowserDeliveryAdapter}=require('../../services/provider-delivery/src/vk-browser-adapter.ts');let submitted=false,currentUrl='https://vk.com/clips/club7654321',clicks=0,uploads=0,closed=0,navigations=0,mutation=0,submitIntent=0;
++ const control={first(){return this;},async waitFor(){},async isVisible(){return false;},async isEnabled(){return true;},async click(){},async fill(){},async innerText(){return'VK';},async setInputFiles(){uploads++;},async evaluateAll(fn){if((mode==='dom_failure'&&submitted)||mode==='before_dom_failure')throw Error('SYNTHETIC_DOM_SECRET');return fn(submitted?[]:[{getAttribute:()=>'/clip-7654321_7'}]);}};
++ const caption={...control,async isVisible(){return true;}};
++ const page={url:()=>currentUrl,locator:()=>control,getByPlaceholder:()=>caption,getByRole:(_role,options)=>String(options.name).includes('опубликовать')?{...control,async click(){submitted=true;clicks++;if(mode==='current_url')currentUrl='https://vk.com/clips?z=clip-7654321_42%2FCANARY_PRIVATE';}}:control,
++  async waitForTimeout(){},async goto(url){currentUrl=url;if(submitted){navigations++;if(mode==='fatal')throw Error('SYNTHETIC_FATAL');currentUrl='https://vk.com/clips?z=clip-7654321_42%2FCANARY_PRIVATE';if(mode==='interrupted')throw Error('page.goto: net::ERR_ABORTED; navigation interrupted by another navigation');}}};
++ const ctx={pages:()=>[page],async close(){closed++;}},adapter=new VkBrowserDeliveryAdapter(root);adapter.launchContext=async()=>{adapter.context=ctx;return ctx;};
++ let receipt,error;
++ try{receipt=await adapter.publishClip({binding:{provider:'vk',accountId:'-7654321',attemptId:81,generation:1,packageDigest:'a'.repeat(64)},payload:{videoUrl:'https://pub-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.r2.dev/fixture.mp4',text:'Fixture caption'}},{async beforeMutation(){mutation++;},async beforeSubmit(){submitIntent++;}},new AbortController().signal);}catch(e){error=e.message;}
++ finally{global.fetch=priorFetch;if(priorHosts===undefined)delete process.env.RPD_MEDIA_ALLOWED_HOSTS;else process.env.RPD_MEDIA_ALLOWED_HOSTS=priorHosts;fs.rmSync(root,{recursive:true,force:true});}
++ return{receipt,error,clicks,uploads,closed,navigations,mutation,submitIntent};
++}
++for(const mode of['current_url','interrupted'])test('Actual Clip adapter returns a routed native receipt after one Submit: '+mode,async()=>{
++ const r=await adapterScenario(mode);assert.equal(r.error,undefined);assert.equal(r.receipt.objectId,'clip-7654321_42');assert.equal(r.receipt.publicUrl,'https://vk.com/clip-7654321_42');assert.equal(r.clicks,1);assert.equal(r.uploads,1);assert.equal(r.mutation,1);assert.equal(r.submitIntent,1);assert.equal(r.closed,1);assert.ok(r.navigations<=1);
++});
++test('Unexpected readback failure keeps a closed cause, never retries Submit or claims a receipt',async()=>{const r=await adapterScenario('fatal');assert.equal(r.error,'RPD_VK_CLIP_READBACK_NAVIGATION_FAILED');assert.equal(r.receipt,undefined);assert.equal(r.clicks,1);assert.equal(r.uploads,1);assert.equal(r.closed,1);});
++for(const mode of['dom_failure','before_dom_failure'])test('DOM failure stays distinct from empty inventory: '+mode,async()=>{const r=await adapterScenario(mode);assert.equal(r.error,'RPD_VK_CLIP_READBACK_DOM_FAILED');assert.equal(r.receipt,undefined);assert.equal(r.clicks,mode==='before_dom_failure'?0:1);assert.equal(r.uploads,r.clicks);assert.equal(r.closed,1);});
+diff --git a/tests/tdpd/vk-publication-verification.test.cjs b/tests/tdpd/vk-publication-verification.test.cjs
+new file mode 100644
+index 00000000..1c6e375c
+--- /dev/null
++++ b/tests/tdpd/vk-publication-verification.test.cjs
+@@ -0,0 +1,17 @@
++const test=require('node:test');const assert=require('node:assert/strict');
++const fs=require('node:fs');const os=require('node:os');const path=require('node:path');
++const {DeliveryJournal}=require('/opt/planner/rpd-dist/journal.js');
++const {checkedReceipt}=require('/opt/planner/rpd-dist/contract.js');
++const {deliveryTraceId,DeliveryTrace}=require('/opt/planner/rpd-dist/delivery-trace.js');
++const scope={projectId:9,provider:'vk',accountId:'-987',installationId:'synthetic'};
++const binding={...scope,taskId:42,attemptId:43,jobId:null,workItemId:null,generation:1,revision:2,packageDigest:'a'.repeat(64),manifest:'fixture',key:'original-send'};
++function fixture(t,observation){const root=fs.mkdtempSync(path.join(os.tmpdir(),'vk-verify-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));const dir=path.join(root,'journal');DeliveryJournal.initialize(dir,scope);const j=DeliveryJournal.open(dir,scope);t.after(()=>j.close());j.prepare(binding);j.intent(binding,'mutation_intent');j.intent(binding,'submit_intent',observation);j.uncertain(binding);const trace=new DeliveryTrace(binding,Date.now()+1000,e=>j.appendTrace(binding,e));trace.intent('mutation_intent');trace.intent('submit_intent');trace.finish();return j;}
++test('original submitted binding can be read without resetting or changing custody',t=>{const j=fixture(t);const before=j.read(binding);const result=j.submittedForVerification(binding,deliveryTraceId(binding));assert.deepEqual(result,before);assert.deepEqual(j.read(binding),before);});
++test('foreign, changed and non-submitted identity cannot authorize verification',t=>{const j=fixture(t);for(const changed of [{revision:3},{packageDigest:'b'.repeat(64)},{taskId:44},{key:'new-key'}])assert.throws(()=>j.submittedForVerification({...binding,...changed},deliveryTraceId(binding)));assert.throws(()=>j.submittedForVerification(binding,'f'.repeat(32)));});
++test('native sighting without retained upload identity does not create receipt or fact',async t=>{const j=fixture(t);const {verifySubmittedClip}=require('/opt/planner/rpd-dist/vk-publication-verification.js');let reads=0;const result=await verifySubmittedClip(j,binding,deliveryTraceId(binding),async()=>{reads++;return {objectId:'clip-987_9',publicUrl:'https://vk.com/clip-987_9'};});assert.equal(reads,1);assert.equal(result.state,'NEEDS_OWNER_ATTESTATION');assert.equal(result.receipt,undefined);assert.equal(result.retryAllowed,false);assert.equal(j.read(binding).state,'uncertain');});
++test('native identity must match original retained upload identity exactly',async t=>{const j=fixture(t,{accountId:scope.accountId,objectId:'clip-987_9'});const {verifySubmittedClip}=require('/opt/planner/rpd-dist/vk-publication-verification.js');for(const objectId of ['clip-987_10','clip-988_9']){const result=await verifySubmittedClip(j,binding,deliveryTraceId(binding),async()=>({objectId,publicUrl:`https://vk.com/${objectId}`}));assert.equal(result.state,'IDENTITY_UNCONFIRMED');assert.equal(result.receipt,undefined);}assert.equal(j.read(binding).receipt,null);});
++test('exact native readback returns original-bound receipt without a send or custody rewrite',async t=>{const j=fixture(t,{accountId:scope.accountId,objectId:'clip-987_9'});const {verifySubmittedClip}=require('/opt/planner/rpd-dist/vk-publication-verification.js');const before=j.read(binding);const result=await verifySubmittedClip(j,binding,deliveryTraceId(binding),async()=>({objectId:'clip-987_9',publicUrl:'https://vk.com/clip-987_9'}));assert.equal(result.state,'VERIFIED');assert.equal(result.timestampBasis,'confirmation_time');assert.equal(checkedReceipt(result.receipt,binding).objectId,'clip-987_9');assert.deepEqual(j.read(binding),before);});
++test('native target rejects foreign origins, account, secrets and wall-to-clip synthesis',()=>{const {nativeObservationTarget}=require('/opt/planner/rpd-dist/vk-native-observation.js');assert.equal(nativeObservationTarget('https://vk.ru/wall-987_9','-987'),'https://vk.com/wall-987_9');for(const url of ['https://evil.invalid/clip-987_9','https://vk.com/clip-988_9','https://vk.com/clip-987_9?token=CANARY','https://user:CANARY@vk.com/clip-987_9'])assert.throws(()=>nativeObservationTarget(url,'-987'));});
++test('unauthorized, changed original scope and busy verification cannot enter native reads',async t=>{const Fastify=require('fastify');const {createHash}=require('node:crypto');const {registerVkVerificationRoute}=require('/opt/planner/rpd-dist/vk-verification-route.js');const j=fixture(t),app=Fastify();t.after(()=>app.close());let reads=0,busy=false;const token='synthetic-bearer';registerVkVerificationRoute(app,'',{scope,authTokenSha256:createHash('sha256').update(token).digest('hex'),journal:j,async withBrowser(fn){if(busy)throw Error('RPD_BROWSER_BUSY');return fn();},async observe(){reads++;return{objectId:'clip-987_9',publicUrl:'https://vk.com/clip-987_9'};},async stop(){}});const request={method:'POST',url:'/verify-publication',payload:{binding,traceId:deliveryTraceId(binding),claimedPublicUrl:'https://vk.ru/wall-987_7'}};assert.equal((await app.inject(request)).statusCode,401);const headers={authorization:`Bearer ${token}`};assert.equal((await app.inject({...request,headers,payload:{...request.payload,binding:{...binding,revision:3}}})).statusCode,409);busy=true;assert.equal((await app.inject({...request,headers})).statusCode,409);assert.equal(reads,0);busy=false;const response=await app.inject({...request,headers});assert.equal(response.statusCode,200);assert.equal(response.json().state,'NEEDS_OWNER_ATTESTATION');assert.equal(response.json().receipt,undefined);assert.equal(response.body.includes(token),false);assert.equal(reads,1);assert.equal(j.read(binding).state,'uncertain');});
++test('native observer requires community listing plus playable exact Clip, never a wall ID alone',async()=>{const {observeNativeClip}=require('/opt/planner/rpd-dist/vk-native-observation.js');let current='',listed=true,playable=true;const urls=[];const locator={first(){return this;},locator(){return this;},async innerText(){return 'native fixture';},async isVisible(){return true;},async evaluateAll(){return listed?['/clip-987_9']:[];},async evaluate(){return playable;}};const page={async goto(url){current=url;urls.push(url);},url(){return current;},locator(selector){if(selector==='input[type="password"]')return{first(){return this;},async isVisible(){return false;}};return locator;}};const run=()=>observeNativeClip(page,'-987','https://vk.ru/wall-987_7',Date.now()+45000,new AbortController().signal);assert.equal((await run()).objectId,'clip-987_9');assert.ok(urls.includes('https://vk.com/clips/club987'));listed=false;assert.equal(await run(),null);listed=true;playable=false;assert.equal(await run(),null);});
++test('cleanup failure quarantines before releasing browser mutex and never returns verified response',async t=>{const Fastify=require('fastify');const {createHash}=require('node:crypto');const {registerVkVerificationRoute}=require('/opt/planner/rpd-dist/vk-verification-route.js');const j=fixture(t,{accountId:scope.accountId,objectId:'clip-987_9'}),app=Fastify();t.after(()=>app.close());const token='synthetic-bearer';registerVkVerificationRoute(app,'',{scope,authTokenSha256:createHash('sha256').update(token).digest('hex'),journal:j,async withBrowser(fn){try{return await fn();}finally{assert.equal(j.quarantined(),true);}},async observe(){return{objectId:'clip-987_9',publicUrl:'https://vk.com/clip-987_9'};},async stop(){throw Error('CANARY_CLEANUP_SECRET');}});const r=await app.inject({method:'POST',url:'/verify-publication',headers:{authorization:`Bearer ${token}`},payload:{binding,traceId:deliveryTraceId(binding)}});assert.equal(r.statusCode,409);assert.equal(j.quarantined(),true);assert.equal(r.json().receipt,undefined);assert.equal(r.body.includes('CANARY'),false);assert.equal(j.read(binding).state,'uncertain');});

@@ -59,8 +59,8 @@ export function registerUnifiedPublicationTools(
     }, async (args) => wrap(async () => publishPublication(args, principal, await getDeps())));
 
     server.registerTool('ba_reconcile_publication', {
-        description: 'Inspect FAILED_BEFORE_SUBMIT vs UNCERTAIN_AFTER_SUBMIT state or record owner-confirmed permalink without silent resend.',
-        annotations: INTERNAL_MUTATION_ANNOTATIONS,
+        description: 'Inspect/reconcile without resend. For an original uncertain VK Clip use verifyExisting=true and original traceId; optional confirmedPermalink is only an observation hint. The registered adapter reads native state without Submit. A real fact is written only on an exact retained original upload identity match; otherwise retryAllowed=false and no fact. Never combine verification with confirmedAbsent.',
+        annotations: {...INTERNAL_MUTATION_ANNOTATIONS,openWorldHint:true},
         inputSchema: reconcilePublicationInput,
     }, async (args) => wrap(async () => reconcilePublication(args, principal, await getDeps())));
 }
