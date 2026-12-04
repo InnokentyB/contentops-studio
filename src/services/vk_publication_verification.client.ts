@@ -7,8 +7,9 @@ const bindingSchema=z.object({projectId:id,provider:z.literal('vk'),accountId:z.
 const receiptSchema=z.object({attemptId:id,generation:z.number().int().positive(),packageDigest:digest,objectId:z.string().regex(/^clip-[1-9]\d*_[1-9]\d*$/),publicUrl:z.string().url().max(2048),publishedAt:z.iso.datetime()}).strict();
 const resultSchema=z.object({protocol:z.literal('planner-vk-publication-verification/1'),binding:bindingSchema,traceId:z.string().regex(/^[a-f0-9]{32}$/),state:z.enum(['VERIFIED','NEEDS_OWNER_ATTESTATION','IDENTITY_UNCONFIRMED']),retryAllowed:z.literal(false),nativeReadOnly:z.literal(true),collectionComplete:z.literal(false),receipt:receiptSchema.optional(),timestampBasis:z.literal('confirmation_time').optional(),observed:z.object({objectId:z.string().max(200),publicUrl:z.string().max(2048)}).strict().optional()}).strict();
 export interface VkVerificationRequest {projectId:number;taskId:number;accountId:string;revision:number;text:string;videoUrl:string;idempotencyKey:string;traceId:string;claimedPublicUrl?:string}
+export interface VkObservedClip {objectId:string;publicUrl:string}
 /** Reconstruct the original legacy payload identity without creating a new claim/key or sending media. */
-export async function verifyVkRemotePublication(input:VkVerificationRequest,options:{env?:Record<string,string|undefined>;fetchImpl?:typeof fetch}={}):Promise<{state:'VERIFIED'|'NEEDS_OWNER_ATTESTATION'|'IDENTITY_UNCONFIRMED';retryAllowed:false;binding:z.infer<typeof bindingSchema>;receipt?:z.infer<typeof receiptSchema>;timestampBasis?:'confirmation_time'}> {
+export async function verifyVkRemotePublication(input:VkVerificationRequest,options:{env?:Record<string,string|undefined>;fetchImpl?:typeof fetch}={}):Promise<{state:'VERIFIED'|'NEEDS_OWNER_ATTESTATION'|'IDENTITY_UNCONFIRMED';retryAllowed:false;binding:z.infer<typeof bindingSchema>;receipt?:z.infer<typeof receiptSchema>;timestampBasis?:'confirmation_time';observed?:VkObservedClip}> {
     const config=resolveVkRemoteDeliveryConfig(options.env);
     if(!config||config.projectId!==input.projectId||config.accountId!==input.accountId)throw Error('[VK_REMOTE_DELIVERY_SCOPE_MISMATCH]');
     const payload:Record<string,string>={placement:'clip',videoUrl:input.videoUrl};if(input.text.trim())payload.text=input.text.trim();
@@ -21,9 +22,11 @@ export async function verifyVkRemotePublication(input:VkVerificationRequest,opti
     if(!response.ok){await response.body?.cancel();throw Error('[VK_NATIVE_VERIFICATION_UNAVAILABLE]');}
     const result=resultSchema.parse(await boundedRemoteJson(response));
     if(JSON.stringify(result.binding)!==JSON.stringify(binding)||result.traceId!==input.traceId)throw Error('[VK_ORIGINAL_BINDING_MISMATCH]');
+    const observed=result.observed;
+    if(observed&&(!new RegExp(`^clip${binding.accountId}_[1-9]\\d*$`).test(observed.objectId)||observed.publicUrl!==`https://vk.com/${observed.objectId}`))throw Error('[VK_VERIFICATION_PROOF_INVALID]');
     if(result.state!=='VERIFIED'){
         if(result.receipt||result.timestampBasis)throw Error('[VK_VERIFICATION_PROOF_INVALID]');
-        return{state:result.state,retryAllowed:false as const,binding};
+        return{state:result.state,retryAllowed:false as const,binding,...(observed?{observed}:{})};
     }
     const r=result.receipt;
     if(!r||result.timestampBasis!=='confirmation_time'||r.attemptId!==binding.attemptId||r.generation!==binding.generation||r.packageDigest!==binding.packageDigest||!r.objectId.startsWith(`clip${binding.accountId}_`)||r.publicUrl!==`https://vk.com/${r.objectId}`||Math.abs(Date.now()-Date.parse(r.publishedAt))>60000||result.observed?.objectId!==r.objectId||result.observed.publicUrl!==r.publicUrl)throw Error('[VK_VERIFICATION_PROOF_INVALID]');

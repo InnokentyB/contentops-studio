@@ -6,7 +6,7 @@ import publicationFactService from './publication_fact.service';
 import {assertOwnedPublicationMutable,lockOwnedPublicationTask} from './publication_owned_guard';
 import {computePublicationPackageHash,extractAssetSha256,UNIFIED_APPROVE_COMMAND} from './unified_publication_contract';
 import {extractNormalizedVkAccountId} from './vk_remote_delivery.client';
-import {verifyVkRemotePublication} from './vk_publication_verification.client';
+import {verifyVkRemotePublication,type VkObservedClip} from './vk_publication_verification.client';
 import {persistPublicationTrace} from './publication_trace';
 type Db=Prisma.TransactionClient|typeof prisma;
 interface Scope {projectId:number;taskId:number;actorId:string;traceId:string;claimedPublicUrl?:string}
@@ -14,10 +14,11 @@ const approvalSchema=z.object({package_hash:z.string().regex(/^[a-f0-9]{64}$/)})
 const factSchema=z.object({publication_fact:z.object({id:z.number().int().positive(),public_url:z.string().url()})});
 async function snapshot(db:Db,input:Scope) {
     const task=await db.contentItem.findFirst({where:{id:input.taskId,project_id:input.projectId},include:{channel:true,selected_asset:true,publication_fact:true}});
-    if(!task||!task.channel||task.channel.type!=='vk'||!task.channel.is_active||task.visual_placement!=='clip'
+    if(!task||!task.channel||task.channel.project_id!==input.projectId||task.channel.type!=='vk'||!task.channel.is_active||task.visual_placement!=='clip'
         ||task.status!=='publishing'||task.publication_mode!=='owner_released'||task.text_state!=='accepted'
         ||!task.accepted_revision||task.content_revision!==task.accepted_revision||task.visual_state!=='APPROVED'
-        ||!task.selected_asset||task.selected_asset.status!=='approved'||task.selected_asset.content_revision!==task.accepted_revision
+        ||!task.selected_asset||task.selected_asset.project_id!==input.projectId||task.selected_asset.content_item_id!==input.taskId
+        ||task.selected_asset.status!=='approved'||task.selected_asset.content_revision!==task.accepted_revision
         ||task.publication_fact||task.published_link)throw Error('[VK_RECONCILIATION_SCOPE_CHANGED]');
     const accountId=extractNormalizedVkAccountId(z.record(z.string(),z.unknown()).parse(task.channel.config));
     const mediaSha256=extractAssetSha256(task.selected_asset.provenance);
@@ -30,12 +31,17 @@ async function snapshot(db:Db,input:Scope) {
     return{task,accountId,packageHash,mediaSha256,approval,revision:task.accepted_revision,videoUrl:task.selected_asset.file_url,idempotencyKey:approval.idempotency_key};
 }
 /** Registered-adapter proof only, followed by the real canonical writer under original package/owner locks. */
-export async function reconcileVerifiedVkPublication(input:Scope):Promise<{state:'VERIFIED'|'NEEDS_OWNER_ATTESTATION'|'IDENTITY_UNCONFIRMED';retryAllowed:false;factId?:number;permalink?:string;receipt_verified?:true}> {
+export async function reconcileVerifiedVkPublication(input:Scope):Promise<{state:'VERIFIED'|'NEEDS_OWNER_ATTESTATION'|'IDENTITY_UNCONFIRMED';retryAllowed:false;factId?:number;permalink?:string;receipt_verified?:true;observed?:VkObservedClip;traceId?:string}> {
     const initial=await snapshot(prisma,input);
     const verified=await verifyVkRemotePublication({projectId:input.projectId,taskId:input.taskId,accountId:initial.accountId,
         revision:initial.revision,text:initial.task.draft_text??'',videoUrl:initial.videoUrl,
         idempotencyKey:initial.idempotencyKey,traceId:input.traceId,claimedPublicUrl:input.claimedPublicUrl});
-    if(verified.state!=='VERIFIED')return{state:verified.state,retryAllowed:false as const};
+    if(verified.state!=='VERIFIED'){
+        await prisma.workflowEvent.create({data:{project_id:input.projectId,content_item_id:input.taskId,actor_id:input.actorId,
+            command:'ba_reconcile_publication.verification',after_state:{trace_id:input.traceId,accepted_package_hash:initial.packageHash,
+                result:verified.state,retry_allowed:false,fact_created:false,...(verified.observed?{observed:{objectId:verified.observed.objectId,publicUrl:verified.observed.publicUrl}}:{})}}});
+        return{state:verified.state,retryAllowed:false as const,traceId:input.traceId,...(verified.observed?{observed:verified.observed}:{})};
+    }
     const receipt=verified.receipt;
     if(!receipt)throw Error('[VK_VERIFICATION_PROOF_INVALID]');
     const proofHash=createHash('sha256').update(JSON.stringify({binding:verified.binding,traceId:input.traceId,receipt,timestampBasis:verified.timestampBasis})).digest('hex');
