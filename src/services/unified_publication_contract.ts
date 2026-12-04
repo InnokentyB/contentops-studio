@@ -46,7 +46,11 @@ export const reconcilePublicationInput = z.object({
     attemptId: positiveId.optional(),
     confirmedPermalink: safeHttpsUrl.optional(),
     confirmedAbsent: z.boolean().optional(),
-}).strict().refine((v) => !(v.confirmedPermalink && v.confirmedAbsent), 'Provide either confirmedPermalink or confirmedAbsent, not both');
+    verifyExisting: z.boolean().optional(),
+    traceId: z.string().regex(/^[a-f0-9]{32}$/).optional(),
+}).strict().refine((v) => !(v.confirmedPermalink && v.confirmedAbsent), 'Provide either confirmedPermalink or confirmedAbsent, not both')
+    .refine(v=>!v.verifyExisting||(Boolean(v.traceId)&&!v.confirmedAbsent),'Verification requires the original trace and cannot reset absence')
+    .refine(v=>v.verifyExisting||v.traceId===undefined,'Trace requires verification');
 
 export interface PublicationPackageIdentity {
     projectId: number;

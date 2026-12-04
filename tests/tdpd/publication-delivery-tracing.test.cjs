@@ -87,3 +87,6 @@ test('Trace audit refuses a foreign task before writing an event',async()=>{
  const{persistPublicationTrace}=require('../../src/services/publication_trace.ts');let writes=0;const db={contentItem:{async findFirst({where}){assert.deepEqual(where,{id:41,project_id:71});return null;}},workflowEvent:{async create(){writes++;}}};
  await assert.rejects(persistPublicationTrace(db,{version:1,traceId:'a'.repeat(32),projectId:71,taskId:41,at:new Date().toISOString(),event:'remote_request',elapsedMs:0}),/PUBLICATION_TRACE_SCOPE_MISMATCH/);assert.equal(writes,0);
 });
+test('Closed native readback navigation/DOM causes survive the actual client envelope without raw errors',async()=>{
+ for(const code of['RPD_VK_CLIP_READBACK_NAVIGATION_FAILED','RPD_VK_CLIP_READBACK_DOM_FAILED'])await assert.rejects(deliverVkViaRemoteAdapter(args,{env,fetchImpl:async(_url,init)=>Response.json({state:'verification_required',diagnostic:{version:1,traceId:init.headers['x-publication-trace-id'],projectId:71,taskId:41,attemptId:41,provider:'vk',at:new Date().toISOString(),phase:'readback',event:'completed',code,elapsedMs:72000,phaseElapsedMs:43000,budgetMs:165000,remainingMs:93000,mutationIntent:true,submitIntent:true,truncated:false,cleanupFailed:false}},{status:422})}),e=>e.diagnostic?.code===code&&!JSON.stringify(e).includes('CANARY'));
+});

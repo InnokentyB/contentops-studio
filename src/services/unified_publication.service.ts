@@ -70,6 +70,9 @@ export interface UnifiedPublicationDeps {
     dispatch(task: UnifiedTaskRecord, idempotencyKey: string): Promise<UnifiedDispatchOutcome>;
     recordManualReconciliation(projectId: number, taskId: number, permalink: string): Promise<{ id: number; permalink: string | null }>;
     reconcileRemoteAbsent?(task: UnifiedTaskRecord): Promise<{ resolved: boolean; previousState: string | null }>;
+    reconcileVerifiedRemote?(task:UnifiedTaskRecord,traceId:string,claimedPublicUrl:string|undefined,actorId:string):Promise<{
+        state:'VERIFIED'|'NEEDS_OWNER_ATTESTATION'|'IDENTITY_UNCONFIRMED';retryAllowed:false;factId?:number;permalink?:string;
+    }>;
 }
 
 const approvalStateSchema = z.object({ package_hash: z.string().regex(/^[a-f0-9]{64}$/) });
@@ -217,6 +220,11 @@ export async function reconcilePublication(
     const owner = await requireOwner(deps, args.projectId, principal);
     const task = await deps.getTask(args.projectId, args.taskId);
     if (!task) throw Error('[TASK_NOT_FOUND]');
+    if(args.verifyExisting){
+        if(task.publication_fact?.outcome==='published')return{state:'ALREADY_PUBLISHED' as const,retryAllowed:false,factId:task.publication_fact.id,permalink:task.publication_fact.permalink};
+        if(!args.traceId||!deps.reconcileVerifiedRemote)throw Error('[VK_VERIFICATION_UNAVAILABLE]');
+        return deps.reconcileVerifiedRemote(task,args.traceId,args.confirmedPermalink,owner.actorId);
+    }
     if (task.publication_fact?.outcome === 'published' || task.published_link) {
         return { state: 'ALREADY_PUBLISHED' as const, retryAllowed: false, permalink: task.publication_fact?.permalink ?? task.published_link };
     }
