@@ -124,7 +124,7 @@ index d0c17570..425b9d3d 100644
          registerDeliveryCapabilities(app, slot.config, `${prefix}/capabilities`);
  
 diff --git a/services/provider-delivery/src/vk-browser-adapter.ts b/services/provider-delivery/src/vk-browser-adapter.ts
-index 9376344e..1219efdf 100644
+index 9376344e..f703f81c 100644
 --- a/services/provider-delivery/src/vk-browser-adapter.ts
 +++ b/services/provider-delivery/src/vk-browser-adapter.ts
 @@ -1,5 +1,6 @@
@@ -201,7 +201,7 @@ index 9376344e..1219efdf 100644
          this.context = null;
          if (ctx) {
 -            await ctx.close().catch(() => {});
-+            await ctx.close();
++            try{await ctx.close();}catch{throw Error('RPD_CLEANUP_FAILED');}
          }
      }
  }
@@ -321,10 +321,10 @@ index 00000000..ddb22351
 +}
 diff --git a/services/provider-delivery/src/vk-verification-route.ts b/services/provider-delivery/src/vk-verification-route.ts
 new file mode 100644
-index 00000000..ac86c632
+index 00000000..eaeb9cb6
 --- /dev/null
 +++ b/services/provider-delivery/src/vk-verification-route.ts
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,53 @@
 +import type {FastifyInstance} from 'fastify';
 +import {z} from 'zod';
 +import {bindingSchema,type DeliveryReceipt,type DeliveryScope} from './contract';
@@ -362,7 +362,13 @@ index 00000000..ac86c632
 +                    });
 +                    if(controller.signal.aborted)throw Error('RPD_DEADLINE');
 +                    return result;
-+                }finally{clearTimeout(timer);controller.abort();await options.stop();}
++                }catch(error:unknown){
++                    if(error instanceof Error&&error.message==='RPD_CLEANUP_FAILED')options.journal.quarantine();
++                    throw error;
++                }finally{
++                    clearTimeout(timer);controller.abort();
++                    try{await options.stop();}catch{options.journal.quarantine();throw Error('RPD_CLEANUP_FAILED');}
++                }
 +            });
 +            return reply.send({protocol:'planner-vk-publication-verification/1',binding,traceId,...result,nativeReadOnly:true,collectionComplete:false});
 +        }catch(error:unknown){
@@ -408,10 +414,10 @@ index 00000000..397eceb9
 +for(const mode of['dom_failure','before_dom_failure'])test('DOM failure stays distinct from empty inventory: '+mode,async()=>{const r=await adapterScenario(mode);assert.equal(r.error,'RPD_VK_CLIP_READBACK_DOM_FAILED');assert.equal(r.receipt,undefined);assert.equal(r.clicks,mode==='before_dom_failure'?0:1);assert.equal(r.uploads,r.clicks);assert.equal(r.closed,1);});
 diff --git a/tests/tdpd/vk-publication-verification.test.cjs b/tests/tdpd/vk-publication-verification.test.cjs
 new file mode 100644
-index 00000000..0cddbad4
+index 00000000..1c6e375c
 --- /dev/null
 +++ b/tests/tdpd/vk-publication-verification.test.cjs
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,17 @@
 +const test=require('node:test');const assert=require('node:assert/strict');
 +const fs=require('node:fs');const os=require('node:os');const path=require('node:path');
 +const {DeliveryJournal}=require('/opt/planner/rpd-dist/journal.js');
@@ -428,3 +434,4 @@ index 00000000..0cddbad4
 +test('native target rejects foreign origins, account, secrets and wall-to-clip synthesis',()=>{const {nativeObservationTarget}=require('/opt/planner/rpd-dist/vk-native-observation.js');assert.equal(nativeObservationTarget('https://vk.ru/wall-987_9','-987'),'https://vk.com/wall-987_9');for(const url of ['https://evil.invalid/clip-987_9','https://vk.com/clip-988_9','https://vk.com/clip-987_9?token=CANARY','https://user:CANARY@vk.com/clip-987_9'])assert.throws(()=>nativeObservationTarget(url,'-987'));});
 +test('unauthorized, changed original scope and busy verification cannot enter native reads',async t=>{const Fastify=require('fastify');const {createHash}=require('node:crypto');const {registerVkVerificationRoute}=require('/opt/planner/rpd-dist/vk-verification-route.js');const j=fixture(t),app=Fastify();t.after(()=>app.close());let reads=0,busy=false;const token='synthetic-bearer';registerVkVerificationRoute(app,'',{scope,authTokenSha256:createHash('sha256').update(token).digest('hex'),journal:j,async withBrowser(fn){if(busy)throw Error('RPD_BROWSER_BUSY');return fn();},async observe(){reads++;return{objectId:'clip-987_9',publicUrl:'https://vk.com/clip-987_9'};},async stop(){}});const request={method:'POST',url:'/verify-publication',payload:{binding,traceId:deliveryTraceId(binding),claimedPublicUrl:'https://vk.ru/wall-987_7'}};assert.equal((await app.inject(request)).statusCode,401);const headers={authorization:`Bearer ${token}`};assert.equal((await app.inject({...request,headers,payload:{...request.payload,binding:{...binding,revision:3}}})).statusCode,409);busy=true;assert.equal((await app.inject({...request,headers})).statusCode,409);assert.equal(reads,0);busy=false;const response=await app.inject({...request,headers});assert.equal(response.statusCode,200);assert.equal(response.json().state,'NEEDS_OWNER_ATTESTATION');assert.equal(response.json().receipt,undefined);assert.equal(response.body.includes(token),false);assert.equal(reads,1);assert.equal(j.read(binding).state,'uncertain');});
 +test('native observer requires community listing plus playable exact Clip, never a wall ID alone',async()=>{const {observeNativeClip}=require('/opt/planner/rpd-dist/vk-native-observation.js');let current='',listed=true,playable=true;const urls=[];const locator={first(){return this;},locator(){return this;},async innerText(){return 'native fixture';},async isVisible(){return true;},async evaluateAll(){return listed?['/clip-987_9']:[];},async evaluate(){return playable;}};const page={async goto(url){current=url;urls.push(url);},url(){return current;},locator(selector){if(selector==='input[type="password"]')return{first(){return this;},async isVisible(){return false;}};return locator;}};const run=()=>observeNativeClip(page,'-987','https://vk.ru/wall-987_7',Date.now()+45000,new AbortController().signal);assert.equal((await run()).objectId,'clip-987_9');assert.ok(urls.includes('https://vk.com/clips/club987'));listed=false;assert.equal(await run(),null);listed=true;playable=false;assert.equal(await run(),null);});
++test('cleanup failure quarantines before releasing browser mutex and never returns verified response',async t=>{const Fastify=require('fastify');const {createHash}=require('node:crypto');const {registerVkVerificationRoute}=require('/opt/planner/rpd-dist/vk-verification-route.js');const j=fixture(t,{accountId:scope.accountId,objectId:'clip-987_9'}),app=Fastify();t.after(()=>app.close());const token='synthetic-bearer';registerVkVerificationRoute(app,'',{scope,authTokenSha256:createHash('sha256').update(token).digest('hex'),journal:j,async withBrowser(fn){try{return await fn();}finally{assert.equal(j.quarantined(),true);}},async observe(){return{objectId:'clip-987_9',publicUrl:'https://vk.com/clip-987_9'};},async stop(){throw Error('CANARY_CLEANUP_SECRET');}});const r=await app.inject({method:'POST',url:'/verify-publication',headers:{authorization:`Bearer ${token}`},payload:{binding,traceId:deliveryTraceId(binding)}});assert.equal(r.statusCode,409);assert.equal(j.quarantined(),true);assert.equal(r.json().receipt,undefined);assert.equal(r.body.includes('CANARY'),false);assert.equal(j.read(binding).state,'uncertain');});
