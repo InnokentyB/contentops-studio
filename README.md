@@ -174,3 +174,6 @@ sending, deleting delivery history or substituting a status for a publication fa
 
 VK verification resolves the original task send claim and exact owner release;
 see [binding compatibility](docs/tdpd/vk-verification-binding/RESULT.md).
+
+Bounded native Clip readiness and safe verification diagnostics use the existing
+registered-adapter route; see [observation contract](docs/tdpd/vk-native-observation/LOCK.md).

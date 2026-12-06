@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {z} from 'zod';
 import {resolveVkRemoteDeliveryConfig} from './vk_remote_delivery.client';
 import {deliveryTraceId,boundedRemoteJson} from './publication_trace';
+import {nativeVerificationFailure} from './vk_native_verification_diagnostics';
 const id=z.number().int().positive().safe(),digest=z.string().regex(/^[a-f0-9]{64}$/);
 const bindingSchema=z.object({projectId:id,provider:z.literal('vk'),accountId:z.string().regex(/^-[1-9]\d{0,18}$/),installationId:z.string().min(1).max(160),taskId:id,attemptId:id,jobId:z.null(),workItemId:z.null(),generation:z.literal(1),revision:id,packageDigest:digest,manifest:z.string().max(200),key:z.string().min(1).max(200)}).strict();
 const receiptSchema=z.object({attemptId:id,generation:z.number().int().positive(),packageDigest:digest,objectId:z.string().regex(/^clip-[1-9]\d*_[1-9]\d*$/),publicUrl:z.string().url().max(2048),publishedAt:z.iso.datetime()}).strict();
@@ -19,7 +20,7 @@ export async function verifyVkRemotePublication(input:VkVerificationRequest,opti
     const endpoint=new URL(config.endpoint);if(!/\/deliver\/?$/.test(endpoint.pathname))throw Error('[VK_REMOTE_DELIVERY_NOT_CONFIGURED]');
     endpoint.pathname=endpoint.pathname.replace(/\/deliver\/?$/,'/verify-publication');
     const response=await(options.fetchImpl??fetch)(endpoint,{method:'POST',headers:{'content-type':'application/json',authorization:`Bearer ${config.bearerToken}`},body:JSON.stringify({binding,traceId:input.traceId,...(input.claimedPublicUrl?{claimedPublicUrl:input.claimedPublicUrl}:{})}),redirect:'error',signal:AbortSignal.timeout(55000)});
-    if(!response.ok){await response.body?.cancel();throw Error('[VK_NATIVE_VERIFICATION_UNAVAILABLE]');}
+    if(!response.ok)throw await nativeVerificationFailure(response);
     const result=resultSchema.parse(await boundedRemoteJson(response));
     if(JSON.stringify(result.binding)!==JSON.stringify(binding)||result.traceId!==input.traceId)throw Error('[VK_ORIGINAL_BINDING_MISMATCH]');
     const observed=result.observed;
