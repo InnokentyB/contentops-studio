@@ -46,6 +46,7 @@ export function isPublicationPlacementMismatchEvidence(input: {
     if (input.workItemRevision !== input.expectedRevision) return false;
     if (input.workItemState === 'blocked' && [
         'channel_placement_mismatch',
+        'visual_placement_mismatch',
         'missing_medium_channel_article_cover_contract',
         'missing_feed_asset_contract'
     ].includes(String(input.workItemReasonCode || ''))) return true;
