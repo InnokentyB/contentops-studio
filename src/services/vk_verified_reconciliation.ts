@@ -4,13 +4,13 @@ import type {Prisma} from '@prisma/client';
 import prisma from '../db';
 import publicationFactService from './publication_fact.service';
 import {assertOwnedPublicationMutable,lockOwnedPublicationTask} from './publication_owned_guard';
-import {computePublicationPackageHash,extractAssetSha256,UNIFIED_APPROVE_COMMAND} from './unified_publication_contract';
+import {computePublicationPackageHash,extractAssetSha256} from './unified_publication_contract';
 import {extractNormalizedVkAccountId} from './vk_remote_delivery.client';
 import {verifyVkRemotePublication,type VkObservedClip} from './vk_publication_verification.client';
 import {persistPublicationTrace} from './publication_trace';
+import {resolveVkVerificationApproval} from './vk_verification_release';
 type Db=Prisma.TransactionClient|typeof prisma;
 interface Scope {projectId:number;taskId:number;actorId:string;traceId:string;claimedPublicUrl?:string}
-const approvalSchema=z.object({package_hash:z.string().regex(/^[a-f0-9]{64}$/)});
 const factSchema=z.object({publication_fact:z.object({id:z.number().int().positive(),public_url:z.string().url()})});
 async function snapshot(db:Db,input:Scope) {
     const task=await db.contentItem.findFirst({where:{id:input.taskId,project_id:input.projectId},include:{channel:true,selected_asset:true,publication_fact:true}});
@@ -24,17 +24,16 @@ async function snapshot(db:Db,input:Scope) {
     const mediaSha256=extractAssetSha256(task.selected_asset.provenance);
     if(!accountId||!mediaSha256||!task.selected_asset.file_url)throw Error('[VK_RECONCILIATION_SCOPE_CHANGED]');
     const packageHash=computePublicationPackageHash({projectId:input.projectId,taskId:input.taskId,channelId:task.channel.id,placement:'clip',text:task.draft_text??'',mediaSha256});
-    const approval=await db.workflowEvent.findFirst({where:{project_id:input.projectId,content_item_id:input.taskId,command:UNIFIED_APPROVE_COMMAND},orderBy:{id:'desc'},select:{id:true,idempotency_key:true,after_state:true}});
-    if(!approval?.idempotency_key||approvalSchema.parse(approval.after_state).package_hash!==packageHash)throw Error('[VK_APPROVED_PACKAGE_CHANGED]');
+    const{approval,sendClaimId,wireRevision}=await resolveVkVerificationApproval(db,input,task,packageHash);
     if(await db.connectorDispatchJob.findFirst({where:{project_id:input.projectId,content_item_id:input.taskId},select:{id:true}})
         ||await db.workItem.findFirst({where:{project_id:input.projectId,content_item_id:input.taskId,kind:'browser_publish',state:{in:['claimed','queued']}},select:{id:true}}))throw Error('[VK_OTHER_LIFECYCLE_HELD]');
-    return{task,accountId,packageHash,mediaSha256,approval,revision:task.accepted_revision,videoUrl:task.selected_asset.file_url,idempotencyKey:approval.idempotency_key};
+    return{task,accountId,packageHash,mediaSha256,approval,sendClaimId,wireRevision,revision:task.accepted_revision,videoUrl:task.selected_asset.file_url,idempotencyKey:approval.idempotency_key};
 }
 /** Registered-adapter proof only, followed by the real canonical writer under original package/owner locks. */
 export async function reconcileVerifiedVkPublication(input:Scope):Promise<{state:'VERIFIED'|'NEEDS_OWNER_ATTESTATION'|'IDENTITY_UNCONFIRMED';retryAllowed:false;factId?:number;permalink?:string;receipt_verified?:true;observed?:VkObservedClip;traceId?:string}> {
     const initial=await snapshot(prisma,input);
     const verified=await verifyVkRemotePublication({projectId:input.projectId,taskId:input.taskId,accountId:initial.accountId,
-        revision:initial.revision,text:initial.task.draft_text??'',videoUrl:initial.videoUrl,
+        revision:initial.wireRevision,text:initial.task.draft_text??'',videoUrl:initial.videoUrl,
         idempotencyKey:initial.idempotencyKey,traceId:input.traceId,claimedPublicUrl:input.claimedPublicUrl});
     if(verified.state!=='VERIFIED'){
         await prisma.workflowEvent.create({data:{project_id:input.projectId,content_item_id:input.taskId,actor_id:input.actorId,
@@ -59,7 +58,7 @@ export async function reconcileVerifiedVkPublication(input:Scope):Promise<{state
             const member=user?await tx.projectMember.findUnique({where:{project_id_user_id:{project_id:input.projectId,user_id:Number(user[1])}},select:{role:true,user:{select:{is_demo:true}}}}):null;
             if(!member||member.role!=='owner'||member.user.is_demo)throw Error('[OWNER_REQUIRED]');
             const current=await snapshot(tx,input);
-            if(current.packageHash!==initial.packageHash||current.approval.id!==initial.approval.id
+            if(current.packageHash!==initial.packageHash||current.approval.id!==initial.approval.id||current.sendClaimId!==initial.sendClaimId
                 ||current.task.updated_at.getTime()!==initial.task.updated_at.getTime()
                 ||current.task.channel?.updated_at.getTime()!==initial.task.channel?.updated_at.getTime()
                 ||current.task.selected_asset?.updated_at.getTime()!==initial.task.selected_asset?.updated_at.getTime()
