@@ -6,7 +6,7 @@ Owner boundary approved2026-12-06 in LOCK.md. No live send during engineering.
   P12 VK/Dzen/Zen valid local metadata incorrectly BLOCKED. Docker, network none.
 - Build1/2: failed TypeScript nullable narrowing in the new module. Corrected by
   returning validated channel/asset references, without unchecked narrowing casts.
-- Focused GREEN:70/70 tests, no skipped/error, Docker network none. Includes actual
+- Focused GREEN:73/73 tests, no skipped/error, Docker network none. Includes actual
   in-memory MCP serialization, protected original release/sender and Clip routes.
 - PostgreSQL GREEN:7/7 tests on separate temporary synthetic Docker database.
   Covers real transaction/locks, racing recovery, idempotent audit and preserved

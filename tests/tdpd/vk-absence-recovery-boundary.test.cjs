@@ -55,6 +55,9 @@ for(const [label,opts,code] of [
 ])test('AR06 fail closed: '+label,async()=>{const f=fixture(opts);await assert.rejects(recoverAbsentVkPublication(scope,f.deps),new RegExp(code));assert.equal(f.events.length,0);assert.equal(f.task.status,'publishing');});
 for(const [label,mutate] of [
  ['foreign tenant',f=>{f.task.channel.project_id=24;}],['changed caption',f=>{f.task.draft_text+=' changed';}],
+ ['independent publication hold',f=>{f.task.quality_report.publication_hold={reason:'separate owner hold'};}],
+ ['other provider claim',f=>{f.task.quality_report.dzen_publish_claim={state:'claimed'};}],
+ ['retirement uncertainty',f=>{f.task.quality_report.retirement={provider_result_uncertain:true};}],
  ['changed asset hash',f=>{f.task.selected_asset.provenance.planner_storage.sha256='c'.repeat(64);}],
  ['existing fact',f=>{f.task.publication_fact={id:72};}],['foreign asset',f=>{f.task.selected_asset.content_item_id=502;}]
 ])test('AR07 fail closed: '+label,async()=>{const f=fixture();mutate(f);await assert.rejects(recoverAbsentVkPublication(scope,f.deps));assert.equal(f.writes.length,0);assert.equal(f.remoteCalls(),0);});

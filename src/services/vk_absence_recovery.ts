@@ -47,6 +47,11 @@ async function snapshot(tx:Db, input:Scope) {
         ||task.selected_asset.content_item_id!==input.taskId||task.selected_asset.content_revision!==task.accepted_revision
         ||task.selected_asset.placement!==task.visual_placement)failure('VK_ABSENCE_SCOPE_CHANGED');
     await assertOwnedPublicationMutable(tx,input);
+    const parsedQuality=object.safeParse(task.quality_report??{});
+    if(!parsedQuality.success)failure('VK_ABSENCE_SCOPE_CHANGED');
+    const quality=parsedQuality.data,retirement=object.safeParse(quality.retirement??{});
+    if(quality.publication_hold||quality.dzen_publish_claim||quality.dzen_publication_pending
+        ||!retirement.success||retirement.data.provider_result_uncertain)failure('VK_ABSENCE_OTHER_LIFECYCLE_HELD');
     const where={project_id:input.projectId,content_item_id:input.taskId};
     if(await tx.deliveryAttempt.findFirst({where,select:{id:true}})
         ||await tx.connectorDispatchJob.findFirst({where,select:{id:true}})
