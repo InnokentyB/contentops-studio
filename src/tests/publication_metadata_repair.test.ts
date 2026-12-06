@@ -316,3 +316,17 @@ test('Dzen short repair replaces stale article action with feed post without cha
         { materialization: 'feed_post', connector_authority: 'configured' });
     assert.equal(repaired.qualityReport.handoff_bundle.placement_contract.dimensions, null);
 });
+
+test('blocked visual placement mismatch uses the existing owner repair evidence contract', () => {
+    const evidence = { workItemState: 'blocked', workItemReasonCode: 'visual_placement_mismatch',
+        workItemRevision: 2, expectedRevision: 2, expectedPlacement: 'feed' };
+    assert.equal(isPublicationPlacementMismatchEvidence(evidence), true);
+    assert.equal(isPublicationPlacementMismatchEvidence({ ...evidence, workItemReasonCode: 'channel_placement_mismatch' }), true);
+    for (const workItemState of ['available', 'claimed', 'waiting_approval', 'completed', 'cancelled']) {
+        assert.equal(isPublicationPlacementMismatchEvidence({ ...evidence, workItemState }), false);
+    }
+    assert.equal(isPublicationPlacementMismatchEvidence({ ...evidence, expectedRevision: 3 }), false);
+    for (const workItemReasonCode of [null, '', 'provider_result_uncertain', 'permission_denied', 'unknown']) {
+        assert.equal(isPublicationPlacementMismatchEvidence({ ...evidence, workItemReasonCode }), false);
+    }
+});
