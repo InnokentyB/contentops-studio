@@ -69,7 +69,7 @@ test('P06 uncertain original attempt gives reconciliation guidance without retri
   assert.equal(p.validation,'BLOCKED');assert.equal(p.retry_allowed,false);assert.ok(p.blockers.some(b=>b.code==='PREVIEW_RECONCILIATION_REQUIRED'));assert.match(JSON.stringify(p.blockers),/reconcil/i);
 }));
 for(const provider of ['vk','dzen'])test('P07 '+provider+' never infers independent adapter readiness',async()=>clientRun({row:{channel:{id:31,project_id:21,type:provider,is_active:true}}},async(client)=>{
-  const r=await client.callTool({name:'ba_preview_publication_task',arguments:args});assert.equal(r.structuredContent.provider_readiness,'NOT_CHECKED');assert.ok(r.structuredContent.blockers.some(b=>b.code==='PREVIEW_INDEPENDENT_ADAPTER_NOT_CHECKED'));
+  const r=await client.callTool({name:'ba_preview_publication_task',arguments:args});assert.equal(r.structuredContent.provider_readiness,'NOT_CHECKED');assert.ok(!r.structuredContent.blockers.some(b=>b.code==='PREVIEW_INDEPENDENT_ADAPTER_NOT_CHECKED'));assert.equal(r.structuredContent.submission_permitted,false);
 }));
 test('P08 stale expected accepted revision blocks preview package',async()=>clientRun({},async(client)=>{
   const r=await client.callTool({name:'ba_preview_publication_task',arguments:{...args,expectedAcceptedRevision:1}});assert.ok(r.structuredContent.blockers.some(b=>b.code==='PREVIEW_EXPECTED_PACKAGE_CHANGED'));
@@ -108,3 +108,10 @@ for(const options of [{row:{handoff_state:'blocked'}},{row:{status:'planned'}},{
     const r=await client.callTool({name:'ba_preview_publication_task',arguments:args});assert.equal(r.structuredContent.validation,'BLOCKED');
   }));
 }
+
+for (const provider of ['vk','dzen','zen']) test('P12 valid '+provider+' metadata stays LOCAL_VALID while native readiness remains unknown', async()=>clientRun({row:{channel:{id:31,project_id:21,type:provider,is_active:true},art_direction_decisions:[{id:41,project_id:21,content_item_id:7001,channel:provider,placement:'feed',decision:'NO_VISUAL_NEEDED',decision_version:1,source_content_revision:2,status:'active'}]}},async(client)=>{
+  const r=await client.callTool({name:'ba_preview_publication_task',arguments:args});const p=r.structuredContent;
+  assert.equal(p.validation,'LOCAL_VALID');assert.equal(p.provider_readiness,'NOT_CHECKED');
+  assert.equal(p.submission_permitted,false);assert.equal(p.retry_allowed,false);assert.equal(p.provider_called,false);
+  assert.ok(!p.blockers.some(b=>b.code==='PREVIEW_INDEPENDENT_ADAPTER_NOT_CHECKED'));
+}));

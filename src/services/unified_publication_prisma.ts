@@ -9,6 +9,7 @@ import { UNIFIED_APPROVE_COMMAND } from './unified_publication_contract';
 import type { UnifiedDispatchOutcome, UnifiedPublicationDeps, UnifiedTaskRecord } from './unified_publication.service';
 import type { Prisma } from '@prisma/client';
 import {reconcileVerifiedVkPublication} from './vk_verified_reconciliation';
+import {recoverAbsentVkPublication,vkAbsenceRecoveryDependencies} from './vk_absence_recovery';
 
 function createDeps(client: Prisma.TransactionClient | typeof prisma): UnifiedPublicationDeps {
     return {
@@ -155,6 +156,9 @@ function createDeps(client: Prisma.TransactionClient | typeof prisma): UnifiedPu
                 });
             }
             return { resolved: false, previousState: null };
+        },
+        async recoverRemoteAbsence(task,actorId) {
+            return recoverAbsentVkPublication({projectId:task.project_id,taskId:task.id,actorId},vkAbsenceRecoveryDependencies(prisma));
         },
         async reconcileVerifiedRemote(task,traceId,claimedPublicUrl,actorId){
             if(task.channel?.type!=='vk')throw Error('[VK_VERIFICATION_UNAVAILABLE]');

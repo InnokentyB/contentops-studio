@@ -64,7 +64,6 @@ export async function previewPublicationTask(input: unknown, principal: Readonly
         block('PREVIEW_CHANNEL_UNAVAILABLE', 'No active tenant-owned channel matches this task.', 'Restore the correct channel binding through project configuration.', 'owner');
     }
     if (provider === 'unsupported') block('PREVIEW_ROUTE_UNSUPPORTED', 'No supported local validator is available for this provider.', 'Ask engineering to implement the shared provider contract; do not select another sender.', 'engineering');
-    if (['vk', 'dzen', 'zen'].includes(provider)) block('PREVIEW_INDEPENDENT_ADAPTER_NOT_CHECKED', 'The governed independent adapter was not checked by this local-only preview.', 'Use the documented Planner-to-registered-adapter status route. A denied or missing route requires repair, not fallback.', 'engineering');
     if (task.publication_fact || task.published_link || task.status === 'published') block('PREVIEW_ALREADY_PUBLISHED', 'The task already has delivery evidence.', 'Read the existing publication fact; do not submit again.');
     else if (attemptCount > 0 || task.status === 'publishing') block('PREVIEW_RECONCILIATION_REQUIRED', 'An existing publication attempt must be resolved before another operation.', 'Inspect and reconcile the original attempt through its supported lifecycle. Do not resend or change the key.');
     if (['removed', 'cancelled', 'skipped'].includes(task.status)) block('PREVIEW_TASK_TERMINAL', 'This task is in a terminal lifecycle state.', 'Ask the owner to inspect its lifecycle history; do not reset the state.', 'owner');

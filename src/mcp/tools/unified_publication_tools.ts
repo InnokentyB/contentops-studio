@@ -14,6 +14,7 @@ import {
     type UnifiedPublicationDeps,
 } from '../../services/unified_publication.service';
 import { asToolResult, EXTERNAL_PUBLICATION_ANNOTATIONS, INTERNAL_MUTATION_ANNOTATIONS } from './common';
+import {vkAbsenceRecoveryError} from '../../services/vk_absence_recovery';
 
 function safeCode(error: unknown): string {
     const msg = error instanceof Error ? error.message : '';
@@ -24,7 +25,7 @@ function safeCode(error: unknown): string {
 function wrap(work: () => Promise<object>) {
     return work().then(
         (res) => asToolResult({ ...res }),
-        (err: unknown) => ({ ...asToolResult({ error: safeCode(err) }), isError: true })
+        (err: unknown) => ({ ...asToolResult(vkAbsenceRecoveryError(err) ?? { error: safeCode(err) }), isError: true })
     );
 }
 
@@ -59,7 +60,7 @@ export function registerUnifiedPublicationTools(
     }, async (args) => wrap(async () => publishPublication(args, principal, await getDeps())));
 
     server.registerTool('ba_reconcile_publication', {
-        description: 'Inspect/reconcile without resend. For an original uncertain VK Clip use verifyExisting=true and original traceId; optional confirmedPermalink is only an observation hint. The registered adapter reads native state without Submit. A real fact is written only on an exact retained original upload identity match; otherwise retryAllowed=false and no fact. Never combine verification with confirmedAbsent.',
+        description: 'Inspect/reconcile without resend. Owner confirmedAbsent=true completes registered VK absence reconciliation and returns the unchanged package for a fresh owner release only after protected recovery; it never sends. For an original uncertain VK Clip use verifyExisting=true and original traceId; optional confirmedPermalink is only an observation hint. A real fact is written only on an exact retained original upload identity match; otherwise retryAllowed=false and no fact. Never combine verification with confirmedAbsent.',
         annotations: {...INTERNAL_MUTATION_ANNOTATIONS,openWorldHint:true},
         inputSchema: reconcilePublicationInput,
     }, async (args) => wrap(async () => reconcilePublication(args, principal, await getDeps())));
