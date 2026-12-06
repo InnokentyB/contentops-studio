@@ -171,3 +171,6 @@ Registered VK owner-confirmed absence recovery and local-preview limits are
 specified in [the recovery contract](docs/tdpd/vk-absence-recovery/LOCK.md).
 `vk_absence_recovery.ts` completes the shared reconciliation lifecycle without
 sending, deleting delivery history or substituting a status for a publication fact.
+
+VK verification resolves the original task send claim and exact owner release;
+see [binding compatibility](docs/tdpd/vk-verification-binding/RESULT.md).
