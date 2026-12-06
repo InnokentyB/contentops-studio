@@ -1,7 +1,6 @@
 import {deliveryTraceId,traceEventSchema,boundaryEventSchema,boundedRemoteJson,RemotePublicationError,type PublicationBoundaryEvent} from './publication_trace';
 import {deliveryCode} from './publication_trace_contract';
 import { createHash } from 'node:crypto';
-import { resolveEffectiveChannelConfig } from '../utils/channel.utils';
 
 export interface VkRemoteDeliveryConfig {
     endpoint: string;
@@ -54,14 +53,13 @@ function isSafeHttpsEndpoint(raw: string): boolean {
     }
 }
 
+/** Public account metadata only; remote delivery never needs channel OAuth/session decryption. */
 export function extractNormalizedVkAccountId(config: Record<string, unknown> | null | undefined): string | null {
-    if (!config || typeof config !== 'object') return null;
-    const topLevel = resolveEffectiveChannelConfig('vk', config);
-    const raw = topLevel.raw_account && typeof topLevel.raw_account === 'object'
-        ? (topLevel.raw_account as Record<string, unknown>)
-        : {};
-    const candidate = raw.vk_id ?? topLevel.vk_id ?? null;
-    if (candidate === null || candidate === undefined) return null;
+    if (!config || typeof config !== 'object' || Array.isArray(config)) return null;
+    const raw = config.raw_account;
+    const candidate = Object.prototype.hasOwnProperty.call(config, 'vk_id') ? config.vk_id
+        : raw && typeof raw === 'object' && !Array.isArray(raw) && 'vk_id' in raw ? raw.vk_id : null;
+    if (typeof candidate !== 'string' && typeof candidate !== 'number') return null;
     const text = String(candidate).trim();
     return VK_COMMUNITY_ID_RE.test(text) ? text : null;
 }

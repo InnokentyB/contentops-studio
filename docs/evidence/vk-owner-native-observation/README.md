@@ -29,3 +29,13 @@ and edit races, object collision, atomic rollback, parallel accounting and recip
 canonical-writer object fencing. App focused/build/quality and CI are release gates.
 No schema migration. No real Submit is used for validation. Production native
 observation and actual fact creation are recorded separately after rollout.
+
+Google cutover follow-up: `extractNormalizedVkAccountId` previously decrypted the
+whole VK channel configuration just to read public vk_id. This unnecessarily
+required the unrelated OAuth/session master key and blocked the independent
+registered adapter after migration. The getter now reads only validated account
+metadata with the same current-over-legacy precedence, without accessing or
+returning secrets. Existing adapter bearer, tenant/channel/installation and exact
+account checks remain mandatory. New RED/GREEN cases cover encrypted unrelated
+credentials without a master key, unchanged input, foreign tenant/account and
+malformed identities. These cases are included in regular CI.
