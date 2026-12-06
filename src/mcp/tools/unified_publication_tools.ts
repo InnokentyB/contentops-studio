@@ -15,6 +15,7 @@ import {
 } from '../../services/unified_publication.service';
 import { asToolResult, EXTERNAL_PUBLICATION_ANNOTATIONS, INTERNAL_MUTATION_ANNOTATIONS } from './common';
 import {vkAbsenceRecoveryError} from '../../services/vk_absence_recovery';
+import {nativeVerificationDiagnostic} from '../../services/vk_native_verification_diagnostics';
 
 function safeCode(error: unknown): string {
     const msg = error instanceof Error ? error.message : '';
@@ -25,7 +26,7 @@ function safeCode(error: unknown): string {
 function wrap(work: () => Promise<object>) {
     return work().then(
         (res) => asToolResult({ ...res }),
-        (err: unknown) => ({ ...asToolResult(vkAbsenceRecoveryError(err) ?? { error: safeCode(err) }), isError: true })
+        (err: unknown) => ({ ...asToolResult(vkAbsenceRecoveryError(err) ?? nativeVerificationDiagnostic(err) ?? { error: safeCode(err) }), isError: true })
     );
 }
 

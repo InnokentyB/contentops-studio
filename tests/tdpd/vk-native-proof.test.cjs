@@ -60,3 +60,21 @@ test('task-route verification uses the immutable send claim, not an older unifie
  request.after_state.traceId='c'.repeat(32);await assert.rejects(reconcileVerifiedVkPublication(scope));assert.equal(reads,1);assert.equal(writes,0);
  }finally{replacements.forEach(([obj,key],i)=>obj[key]=originals[i]);remote.verifyVkRemotePublication=verify;writer.record=record;for(const k of Object.keys(env)){if(prior[k]===undefined)delete process.env[k];else process.env[k]=prior[k];}await db.$disconnect();}
 });
+
+test('native verification preserves reviewed diagnostic codes but never raw provider bodies or unknown reasons',async()=>{
+ for(const code of ['RPD_VK_CLIP_LISTING_UNCONFIRMED','RPD_VK_CLIP_METADATA_UNCONFIRMED','RPD_VK_CLIP_VIDEO_NOT_VISIBLE','RPD_LOGIN_REQUIRED']){
+  await assert.rejects(verifyVkRemotePublication(input,{env,fetchImpl:async()=>Response.json({code,retryAllowed:false,private:'CANARY_COOKIE'},{status:409})}),error=>error.code===code&&!JSON.stringify(error).includes('CANARY'));
+ }
+ await assert.rejects(verifyVkRemotePublication(input,{env,fetchImpl:async()=>Response.json({code:'CANARY_UNKNOWN_SECRET'},{status:409})}),error=>error.code==='VK_NATIVE_VERIFICATION_UNAVAILABLE'&&!JSON.stringify(error).includes('CANARY'));
+});
+
+test('native diagnostic crosses actual MCP wire with remediation and no publication permission',async()=>{
+ const{McpServer}=require('@modelcontextprotocol/sdk/server/mcp.js'),{Client}=require('@modelcontextprotocol/sdk/client/index.js'),{InMemoryTransport}=require('@modelcontextprotocol/sdk/inMemory.js');
+ const{registerUnifiedPublicationTools}=require('../../src/mcp/tools/unified_publication_tools.ts'),{VkNativeVerificationError}=require('../../src/services/vk_native_verification_diagnostics.ts');
+ const server=new McpServer({name:'readonly-native-fixture',version:'1'}),principal={userId:8,actorId:'user:8',projectId:9,profile:'publisher'};
+ const deps={getMember:async()=>({role:'owner',isDemo:false}),getTask:async()=>({id:42,project_id:9,publication_fact:null}),reconcileVerifiedRemote:async()=>{throw new VkNativeVerificationError('RPD_VK_CLIP_LISTING_UNCONFIRMED');}};
+ registerUnifiedPublicationTools(server,principal,async()=>deps);const client=new Client({name:'fixture-owner',version:'1'}),[a,b]=InMemoryTransport.createLinkedPair();
+ try{await server.connect(a);await client.connect(b);const result=await client.callTool({name:'ba_reconcile_publication',arguments:{projectId:9,taskId:42,verifyExisting:true,traceId:'a'.repeat(32)}});
+ assert.equal(result.isError,true);assert.equal(result.structuredContent.code,'RPD_VK_CLIP_LISTING_UNCONFIRMED');assert.equal(result.structuredContent.submission_permitted,false);assert.equal(result.structuredContent.retry_allowed,false);assert.match(result.structuredContent.action,/reconciliation only/);assert.equal(result.structuredContent.stage,'native_observation');}
+ finally{await client.close();await server.close();}
+});
