@@ -70,6 +70,10 @@ export interface UnifiedPublicationDeps {
     dispatch(task: UnifiedTaskRecord, idempotencyKey: string): Promise<UnifiedDispatchOutcome>;
     recordManualReconciliation(projectId: number, taskId: number, permalink: string): Promise<{ id: number; permalink: string | null }>;
     reconcileRemoteAbsent?(task: UnifiedTaskRecord): Promise<{ resolved: boolean; previousState: string | null }>;
+    recoverRemoteAbsence?(task: UnifiedTaskRecord, actorId: string): Promise<{
+        state: 'RECONCILED_ABSENT'; retryAllowed: true; remoteResolved: true;
+        previousState: string | null; ownerReleaseRequired: true;
+    }>;
     reconcileVerifiedRemote?(task:UnifiedTaskRecord,traceId:string,claimedPublicUrl:string|undefined,actorId:string):Promise<{
         state:'VERIFIED'|'NEEDS_OWNER_ATTESTATION'|'IDENTITY_UNCONFIRMED';retryAllowed:false;factId?:number;permalink?:string;
     }>;
@@ -233,6 +237,9 @@ export async function reconcilePublication(
         return { state: 'RECONCILED_PUBLISHED' as const, retryAllowed: false, factId: fact.id, permalink: fact.permalink };
     }
     if (args.confirmedAbsent) {
+        if (task.channel?.type === 'vk' && deps.recoverRemoteAbsence) {
+            return deps.recoverRemoteAbsence(task, owner.actorId);
+        }
         const remote = deps.reconcileRemoteAbsent
             ? await deps.reconcileRemoteAbsent(task)
             : { resolved: false, previousState: null };
@@ -245,8 +252,8 @@ export async function reconcilePublication(
             after_state: { resolution: 'owner_confirmed_absent', remote_resolved: remote.resolved, previous_state: remote.previousState },
         });
         return {
-            state: 'RECONCILED_ABSENT' as const,
-            retryAllowed: true,
+            state: remote.resolved ? 'RECONCILED_ABSENT' as const : 'RECONCILIATION_REQUIRED' as const,
+            retryAllowed: remote.resolved,
             remoteResolved: remote.resolved,
             previousState: remote.previousState,
         };
