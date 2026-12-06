@@ -1,0 +1,265 @@
+diff --git a/services/provider-delivery/src/vk-direct-clip-identity.ts b/services/provider-delivery/src/vk-direct-clip-identity.ts
+new file mode 100644
+index 00000000..e87da2b2
+--- /dev/null
++++ b/services/provider-delivery/src/vk-direct-clip-identity.ts
+@@ -0,0 +1,56 @@
++import type {NativeReadiness} from './vk-native-diagnostics';
++export interface DirectClipEvidence extends NativeReadiness {headMatches:boolean}
++/** Browser-only pure DOM projection. Returns booleans, never head/body/stream URLs or credentials.
++ * A video ID alone is insufficient: require native Clip head identity, its embed relation,
++ * and the same identity on the visible playable video ancestor. No mutation or request.
++ */
++export function directClipDomEvidence(input:{objectId:string;ownerId:string}):DirectClipEvidence {
++    const result:DirectClipEvidence={headMatches:false,headPresent:false,canonicalMatches:false,embedPresent:false,embedMatches:false,videoPresent:false,playerMatches:false,playable:false,unavailable:false};
++    const fullId=input.objectId.slice(4),clipId=fullId.split('_')[1];
++    if(!/^-[1-9]\d*_[1-9]\d*$/.test(fullId)||!input.objectId.startsWith(`clip${input.ownerId}_`))return result;
++    const safeUrl=(raw:string|null):URL|null=>{
++        if(!raw||raw.length>4096||!URL.canParse(raw,'https://vk.com'))return null;
++        const u=new URL(raw,'https://vk.com');
++        return u.protocol==='https:'&&!u.username&&!u.password&&!u.port
++            &&['vk.com','vk.ru','www.vk.com','www.vk.ru'].includes(u.hostname)?u:null;
++    };
++    const clipUrl=(raw:string|null):boolean=>safeUrl(raw)?.pathname===`/${input.objectId}`;
++    result.headPresent=Boolean(document.querySelector('meta[property="og:url"]')||document.querySelector('link[rel="canonical"]'));
++    result.embedPresent=['og:video','og:video:url','og:video:secure_url'].some(property=>Boolean(document.querySelector(`meta[property="${property}"]`)));
++    result.videoPresent=document.querySelectorAll('video').length>0;
++    const head=[document.querySelector('meta[property="og:url"]')?.getAttribute('content')??null,
++        document.querySelector('link[rel="canonical"]')?.getAttribute('href')??null].some(clipUrl);
++    const embed=['og:video','og:video:url','og:video:secure_url'].some(property=>{
++        const raw=document.querySelector(`meta[property="${property}"]`)?.getAttribute('content')??null,u=safeUrl(raw);
++        return Boolean(u&&(clipUrl(raw)||(u.pathname==='/video_ext.php'
++            &&u.searchParams.get('oid')===input.ownerId&&u.searchParams.get('id')===clipId)));
++    });
++    result.canonicalMatches=head;result.embedMatches=embed;
++    result.headMatches=head&&embed;
++    const body=(document.body?.textContent??'').slice(0,16000);
++    result.unavailable=/видеозапись\s+(?:была\s+)?удалена|видео\s+(?:было\s+)?удалено|клип\s+(?:был\s+)?удал[её]н|видео\s+(?:больше\s+)?недоступно|доступ\s+к\s+видео\s+ограничен/i.test(body);
++    if(result.unavailable)return result;
++    const identifier=(value:string|null):boolean=>{
++        if(!value||value.length>4096)return false;
++        if([fullId,input.objectId,`video${fullId}`,...['video_player_','short_video_','short_video_player_','clip_','clip_player_'].map(prefix=>prefix+fullId)].includes(value))return true;
++        if(!value.startsWith('{'))return false;
++        try{
++            const parsed:unknown=JSON.parse(value);
++            return Boolean(parsed&&typeof parsed==='object'&&'owner_id'in parsed&&'id'in parsed
++                &&String(parsed.owner_id)===input.ownerId&&String(parsed.id)===clipId);
++        }catch{return false;} // Unrecognized optional attribute is not identity evidence.
++    };
++    for(const video of Array.from(document.querySelectorAll('video')).slice(0,8)){
++        let same=false,node:Element|null=video;
++        for(let depth=0;node&&depth<8;depth++,node=node.parentElement){
++            same||=['id','data-video','data-video-id','data-full-id','data-clip-id'].some(name=>identifier(node?.getAttribute(name)??null));
++            same||=node.getAttribute('data-owner-id')===input.ownerId&&node.getAttribute('data-clip-id')===clipId;
++        }
++        if(!same)continue;
++        result.playerMatches=true;
++        const rect=video.getBoundingClientRect(),style=getComputedStyle(video);
++        if(rect.width>0&&rect.height>0&&style.display!=='none'&&style.visibility==='visible'
++            &&Number.isFinite(video.duration)&&video.duration>0&&video.readyState>=1)result.playable=true;
++    }
++    return result;
++}
+diff --git a/services/provider-delivery/src/vk-native-diagnostics.ts b/services/provider-delivery/src/vk-native-diagnostics.ts
+new file mode 100644
+index 00000000..d0452cd1
+--- /dev/null
++++ b/services/provider-delivery/src/vk-native-diagnostics.ts
+@@ -0,0 +1,18 @@
++/** Closed readonly observation failures; never retain DOM text, URLs or raw browser exceptions. */
++export const nativeObservationCodes=[
++    'RPD_VK_CLIP_ATTACHMENT_UNCONFIRMED','RPD_VK_CLIP_LISTING_UNCONFIRMED',
++    'RPD_VK_CLIP_REDIRECT_UNCONFIRMED','RPD_VK_CLIP_VIDEO_NOT_VISIBLE',
++    'RPD_VK_CLIP_METADATA_UNCONFIRMED','RPD_VK_NATIVE_NAVIGATION_UNCONFIRMED',
++    'RPD_VK_NATIVE_DOM_UNCONFIRMED',
++] as const;
++export type NativeObservationCode=typeof nativeObservationCodes[number];
++/** Only these reviewed labels may cross the verification HTTP boundary. */
++export function isNativeObservationCode(value:string):value is NativeObservationCode {
++    return nativeObservationCodes.some(code=>code===value);
++}
++
++export interface NativeReadiness {headPresent:boolean;canonicalMatches:boolean;embedPresent:boolean;embedMatches:boolean;videoPresent:boolean;playerMatches:boolean;playable:boolean;unavailable:boolean}
++/** Closed boolean diagnostics only; never DOM, attribute values, titles or stream URLs. */
++export class NativeReadinessError extends Error {
++    constructor(code:NativeObservationCode,readonly readiness:NativeReadiness){super(code);}
++}
+diff --git a/services/provider-delivery/src/vk-native-observation.ts b/services/provider-delivery/src/vk-native-observation.ts
+index 7a805f96..1d02bc39 100644
+--- a/services/provider-delivery/src/vk-native-observation.ts
++++ b/services/provider-delivery/src/vk-native-observation.ts
+@@ -1,6 +1,9 @@
+ import type {Page} from 'playwright';
+ import {extractNativeClipIds} from './vk-clip-readback';
+ import type {NativeClipSighting} from './vk-publication-verification';
++import type {NativeObservationCode} from './vk-native-diagnostics';
++import {NativeReadinessError,type NativeReadiness} from './vk-native-diagnostics';
++import {directClipDomEvidence} from './vk-direct-clip-identity';
+ /** Closed, community-bound URL projection; wall identity is never treated as Clip identity. */
+ export function nativeObservationTarget(raw:string,accountId:string):string {
+     if(!/^-[1-9]\d{0,18}$/.test(accountId)||!URL.canParse(raw))throw Error('RPD_INVALID');
+@@ -14,9 +17,23 @@ export function nativeObservationTarget(raw:string,accountId:string):string {
+ /** Only native navigation/DOM reads. No composer, upload, API, input, click or provider mutation. */
+ export async function observeNativeClip(page:Page,accountId:string,target:string,deadline:number,signal:AbortSignal):Promise<NativeClipSighting|null> {
+     const remaining=():number=>{if(signal.aborted||Date.now()>=deadline)throw Error('RPD_DEADLINE');return Math.min(12000,deadline-Date.now());};
++    const read=async<T>(work:()=>Promise<T>,code:NativeObservationCode):Promise<T>=>{
++        remaining();
++        try{return await work();}catch{
++            remaining();
++            throw Error(code);
++        }
++    };
++    const poll=async(work:()=>Promise<boolean>,code:NativeObservationCode):Promise<void>=>{
++        for(let round=0;round<8;round++){
++            if(await read(work,'RPD_VK_NATIVE_DOM_UNCONFIRMED'))return;
++            if(round<7)await read(()=>page.waitForTimeout(Math.min(500,remaining())),'RPD_VK_NATIVE_DOM_UNCONFIRMED');
++        }
++        throw Error(code);
++    };
+     const visit=async(url:string):Promise<void>=>{
+-        await page.goto(url,{waitUntil:'domcontentloaded',timeout:remaining()});
+-        const body=await page.locator('body').first().innerText({timeout:remaining()});
++        await read(()=>page.goto(url,{waitUntil:'domcontentloaded',timeout:remaining()}),'RPD_VK_NATIVE_NAVIGATION_UNCONFIRMED');
++        const body=await read(()=>page.locator('body').first().innerText({timeout:remaining()}),'RPD_VK_NATIVE_DOM_UNCONFIRMED');
+         if(/\/login(?:\?|$)|\/challenge\.html/.test(page.url())||/проверяем, что вы не робот|verify.*human|captcha/i.test(body))throw Error('RPD_CHALLENGE_REQUIRED');
+         if(await page.locator('input[type="password"]').first().isVisible())throw Error('RPD_LOGIN_REQUIRED');
+     };
+@@ -29,17 +46,41 @@ export async function observeNativeClip(page:Page,accountId:string,target:string
+         const hrefs=await container.locator('a[href]').evaluateAll(els=>els.slice(0,256).map(el=>el.getAttribute('href')??''));
+         candidates=extractNativeClipIds(hrefs,accountId);
+     }
+-    if(candidates.size!==1)return null;
++    if(candidates.size!==1)throw Error('RPD_VK_CLIP_ATTACHMENT_UNCONFIRMED');
+     const objectId=[...candidates][0],publicUrl=`https://vk.com/${objectId}`;
+     await visit(`https://vk.com/clips/club${accountId.slice(1)}`);
+-    const listed=await page.locator('a[href]').evaluateAll(els=>els.slice(0,512).map(el=>el.getAttribute('href')??''));
+-    if(!extractNativeClipIds(listed,accountId).has(objectId))return null;
++    let listed=true;
++    try{
++        await poll(async()=>{
++            const hrefs=await page.locator('a[href]').evaluateAll(els=>els.slice(0,512).map(el=>el.getAttribute('href')??''));
++            return extractNativeClipIds(hrefs,accountId).has(objectId);
++        },'RPD_VK_CLIP_LISTING_UNCONFIRMED');
++    }catch(error:unknown){
++        if(!(error instanceof Error)||error.message!=='RPD_VK_CLIP_LISTING_UNCONFIRMED')throw error;
++        // A bounded collection is not exhaustive; inspect the exact native object instead.
++        listed=false;
++    }
+     await visit(publicUrl);
+-    if(!extractNativeClipIds([page.url()],accountId).has(objectId))return null;
++    if(!extractNativeClipIds([page.url()],accountId).has(objectId))throw Error('RPD_VK_CLIP_REDIRECT_UNCONFIRMED');
+     remaining();
++    if(!listed){
++        let nativeHeadSeen=false,last:NativeReadiness|undefined;
++        try{
++            await poll(async()=>{
++                const evidence=await page.evaluate(directClipDomEvidence,{objectId,ownerId:accountId});
++                last={headPresent:evidence.headPresent,canonicalMatches:evidence.canonicalMatches,embedPresent:evidence.embedPresent,embedMatches:evidence.embedMatches,videoPresent:evidence.videoPresent,playerMatches:evidence.playerMatches,playable:evidence.playable,unavailable:evidence.unavailable};
++                nativeHeadSeen||=evidence.headMatches;
++                return evidence.headMatches&&evidence.playerMatches&&evidence.playable&&!evidence.unavailable;
++            },'RPD_VK_CLIP_METADATA_UNCONFIRMED');
++        }catch(error:unknown){
++            if(last&&error instanceof Error&&error.message==='RPD_VK_CLIP_METADATA_UNCONFIRMED')throw new NativeReadinessError(nativeHeadSeen?'RPD_VK_CLIP_METADATA_UNCONFIRMED':'RPD_VK_CLIP_LISTING_UNCONFIRMED',last);
++            throw error;
++        }
++        return{objectId,publicUrl};
++    }
+     const video=page.locator('video').first();
+-    if(!await video.isVisible())return null;
+-    const playable=await video.evaluate(el=>el instanceof HTMLVideoElement&&Number.isFinite(el.duration)&&el.duration>0&&el.readyState>=1);
++    await poll(()=>video.isVisible(),'RPD_VK_CLIP_VIDEO_NOT_VISIBLE');
++    await poll(()=>video.evaluate(el=>el instanceof HTMLVideoElement&&Number.isFinite(el.duration)&&el.duration>0&&el.readyState>=1),'RPD_VK_CLIP_METADATA_UNCONFIRMED');
+     remaining();
+-    return playable?{objectId,publicUrl}:null;
++    return{objectId,publicUrl};
+ }
+diff --git a/services/provider-delivery/src/vk-verification-route.ts b/services/provider-delivery/src/vk-verification-route.ts
+index eaeb9cb6..02096a95 100644
+--- a/services/provider-delivery/src/vk-verification-route.ts
++++ b/services/provider-delivery/src/vk-verification-route.ts
+@@ -5,6 +5,7 @@ import type {DeliveryJournal} from './journal';
+ import {verifyBearerToken} from './runtime-config';
+ import {verifySubmittedClip,type NativeClipSighting} from './vk-publication-verification';
+ import {nativeObservationTarget} from './vk-native-observation';
++import {NativeReadinessError,isNativeObservationCode} from './vk-native-diagnostics';
+ const schema=z.object({binding:bindingSchema,traceId:z.string().regex(/^[a-f0-9]{32}$/),claimedPublicUrl:z.string().max(2048).optional()}).strict();
+ interface Options {
+     scope:DeliveryScope;authTokenSha256:string;journal:DeliveryJournal<DeliveryReceipt>;
+@@ -46,8 +47,8 @@ export function registerVkVerificationRoute(app:FastifyInstance,prefix:string,op
+             return reply.send({protocol:'planner-vk-publication-verification/1',binding,traceId,...result,nativeReadOnly:true,collectionComplete:false});
+         }catch(error:unknown){
+             if(error instanceof Error&&error.message==='RPD_CLEANUP_FAILED')options.journal.quarantine();
+-            const code=error instanceof Error&&['RPD_BROWSER_BUSY','RPD_LOGIN_REQUIRED','RPD_CHALLENGE_REQUIRED','RPD_DEADLINE','RPD_SCOPE','RPD_BINDING_CONFLICT','RPD_RECOVERY'].includes(error.message)?error.message:'RPD_VERIFICATION_UNAVAILABLE';
+-            return reply.code(409).send({code,retryAllowed:false});
++            const code=error instanceof Error&&(isNativeObservationCode(error.message)||['RPD_BROWSER_BUSY','RPD_LOGIN_REQUIRED','RPD_CHALLENGE_REQUIRED','RPD_DEADLINE','RPD_SCOPE','RPD_BINDING_CONFLICT','RPD_RECOVERY'].includes(error.message))?error.message:'RPD_VERIFICATION_UNAVAILABLE';
++            return reply.code(409).send({code,retryAllowed:false,...(error instanceof NativeReadinessError?{nativeReadiness:error.readiness}:{})});
+         }
+     });
+ }
+diff --git a/tests/tdpd/vk-publication-verification.test.cjs b/tests/tdpd/vk-publication-verification.test.cjs
+index 1c6e375c..c55c4554 100644
+--- a/tests/tdpd/vk-publication-verification.test.cjs
++++ b/tests/tdpd/vk-publication-verification.test.cjs
+@@ -13,5 +13,61 @@ test('native identity must match original retained upload identity exactly',asyn
+ test('exact native readback returns original-bound receipt without a send or custody rewrite',async t=>{const j=fixture(t,{accountId:scope.accountId,objectId:'clip-987_9'});const {verifySubmittedClip}=require('/opt/planner/rpd-dist/vk-publication-verification.js');const before=j.read(binding);const result=await verifySubmittedClip(j,binding,deliveryTraceId(binding),async()=>({objectId:'clip-987_9',publicUrl:'https://vk.com/clip-987_9'}));assert.equal(result.state,'VERIFIED');assert.equal(result.timestampBasis,'confirmation_time');assert.equal(checkedReceipt(result.receipt,binding).objectId,'clip-987_9');assert.deepEqual(j.read(binding),before);});
+ test('native target rejects foreign origins, account, secrets and wall-to-clip synthesis',()=>{const {nativeObservationTarget}=require('/opt/planner/rpd-dist/vk-native-observation.js');assert.equal(nativeObservationTarget('https://vk.ru/wall-987_9','-987'),'https://vk.com/wall-987_9');for(const url of ['https://evil.invalid/clip-987_9','https://vk.com/clip-988_9','https://vk.com/clip-987_9?token=CANARY','https://user:CANARY@vk.com/clip-987_9'])assert.throws(()=>nativeObservationTarget(url,'-987'));});
+ test('unauthorized, changed original scope and busy verification cannot enter native reads',async t=>{const Fastify=require('fastify');const {createHash}=require('node:crypto');const {registerVkVerificationRoute}=require('/opt/planner/rpd-dist/vk-verification-route.js');const j=fixture(t),app=Fastify();t.after(()=>app.close());let reads=0,busy=false;const token='synthetic-bearer';registerVkVerificationRoute(app,'',{scope,authTokenSha256:createHash('sha256').update(token).digest('hex'),journal:j,async withBrowser(fn){if(busy)throw Error('RPD_BROWSER_BUSY');return fn();},async observe(){reads++;return{objectId:'clip-987_9',publicUrl:'https://vk.com/clip-987_9'};},async stop(){}});const request={method:'POST',url:'/verify-publication',payload:{binding,traceId:deliveryTraceId(binding),claimedPublicUrl:'https://vk.ru/wall-987_7'}};assert.equal((await app.inject(request)).statusCode,401);const headers={authorization:`Bearer ${token}`};assert.equal((await app.inject({...request,headers,payload:{...request.payload,binding:{...binding,revision:3}}})).statusCode,409);busy=true;assert.equal((await app.inject({...request,headers})).statusCode,409);assert.equal(reads,0);busy=false;const response=await app.inject({...request,headers});assert.equal(response.statusCode,200);assert.equal(response.json().state,'NEEDS_OWNER_ATTESTATION');assert.equal(response.json().receipt,undefined);assert.equal(response.body.includes(token),false);assert.equal(reads,1);assert.equal(j.read(binding).state,'uncertain');});
+-test('native observer requires community listing plus playable exact Clip, never a wall ID alone',async()=>{const {observeNativeClip}=require('/opt/planner/rpd-dist/vk-native-observation.js');let current='',listed=true,playable=true;const urls=[];const locator={first(){return this;},locator(){return this;},async innerText(){return 'native fixture';},async isVisible(){return true;},async evaluateAll(){return listed?['/clip-987_9']:[];},async evaluate(){return playable;}};const page={async goto(url){current=url;urls.push(url);},url(){return current;},locator(selector){if(selector==='input[type="password"]')return{first(){return this;},async isVisible(){return false;}};return locator;}};const run=()=>observeNativeClip(page,'-987','https://vk.ru/wall-987_7',Date.now()+45000,new AbortController().signal);assert.equal((await run()).objectId,'clip-987_9');assert.ok(urls.includes('https://vk.com/clips/club987'));listed=false;assert.equal(await run(),null);listed=true;playable=false;assert.equal(await run(),null);});
++test('native observer requires community listing plus playable exact Clip, never a wall ID alone',async()=>{const {observeNativeClip}=require('/opt/planner/rpd-dist/vk-native-observation.js');let current='',listed=true,playable=true;const urls=[];const locator={first(){return this;},locator(){return this;},async innerText(){return 'native fixture';},async isVisible(){return true;},async evaluateAll(){return listed?['/clip-987_9']:[];},async evaluate(){return playable;}};const page={async goto(url){current=url;urls.push(url);},url(){return current;},async evaluate(){return{headMatches:false,playerMatches:false,playable:false,unavailable:false};},async waitForTimeout(){},locator(selector){if(selector==='input[type="password"]')return{first(){return this;},async isVisible(){return false;}};return locator;}};const run=()=>observeNativeClip(page,'-987','https://vk.ru/wall-987_7',Date.now()+45000,new AbortController().signal);assert.equal((await run()).objectId,'clip-987_9');assert.ok(urls.includes('https://vk.com/clips/club987'));listed=false;await assert.rejects(run(),/RPD_VK_CLIP_ATTACHMENT_UNCONFIRMED/);listed=true;playable=false;await assert.rejects(run(),/RPD_VK_CLIP_METADATA_UNCONFIRMED/);});
+ test('cleanup failure quarantines before releasing browser mutex and never returns verified response',async t=>{const Fastify=require('fastify');const {createHash}=require('node:crypto');const {registerVkVerificationRoute}=require('/opt/planner/rpd-dist/vk-verification-route.js');const j=fixture(t,{accountId:scope.accountId,objectId:'clip-987_9'}),app=Fastify();t.after(()=>app.close());const token='synthetic-bearer';registerVkVerificationRoute(app,'',{scope,authTokenSha256:createHash('sha256').update(token).digest('hex'),journal:j,async withBrowser(fn){try{return await fn();}finally{assert.equal(j.quarantined(),true);}},async observe(){return{objectId:'clip-987_9',publicUrl:'https://vk.com/clip-987_9'};},async stop(){throw Error('CANARY_CLEANUP_SECRET');}});const r=await app.inject({method:'POST',url:'/verify-publication',headers:{authorization:`Bearer ${token}`},payload:{binding,traceId:deliveryTraceId(binding)}});assert.equal(r.statusCode,409);assert.equal(j.quarantined(),true);assert.equal(r.json().receipt,undefined);assert.equal(r.body.includes('CANARY'),false);assert.equal(j.read(binding).state,'uncertain');});
++
++test('native readonly observer waits for asynchronous listing and video metadata without clicks or writes',async()=>{
++ const{observeNativeClip}=require('/opt/planner/rpd-dist/vk-native-observation.js');let current='',listingReads=0,videoReads=0,waits=0;
++ const locator={first(){return this;},async innerText(){return 'native fixture';},async isVisible(){return true;},async evaluateAll(){listingReads++;return listingReads>=3?['/clip-987_9']:[];},async evaluate(){videoReads++;return videoReads>=3;}};
++ const page={async goto(url){current=url;},url(){return current;},async evaluate(){return{headMatches:false,playerMatches:false,playable:false,unavailable:false};},async waitForTimeout(){waits++;},locator(selector){return selector==='input[type="password"]'?{first(){return this;},async isVisible(){return false;}}:locator;}};
++ const r=await observeNativeClip(page,'-987','https://vk.ru/clip-987_9',Date.now()+45000,new AbortController().signal);
++ assert.equal(r?.objectId,'clip-987_9');assert.ok(waits>=4);assert.ok(listingReads<=10&&videoReads<=10);
++});
++test('unobserved bounded listing returns a closed actionable reason instead of opaque null',async()=>{
++ const{observeNativeClip}=require('/opt/planner/rpd-dist/vk-native-observation.js');let current='';
++ const locator={first(){return this;},async innerText(){return 'CANARY_PRIVATE_DOM';},async isVisible(){return true;},async evaluateAll(){return[];}};
++ const page={async goto(url){current=url;},url(){return current;},async evaluate(){return{headMatches:false,playerMatches:false,playable:false,unavailable:false};},async waitForTimeout(){},locator(selector){return selector==='input[type="password"]'?{first(){return this;},async isVisible(){return false;}}:locator;}};
++ await assert.rejects(observeNativeClip(page,'-987','https://vk.ru/clip-987_9',Date.now()+45000,new AbortController().signal),error=>error.message==='RPD_VK_CLIP_LISTING_UNCONFIRMED'&&!error.message.includes('CANARY'));
++});
++
++test('reviewed native failure crosses authenticated HTTP without leaking DOM or changing custody',async t=>{
++ const Fastify=require('fastify'),{createHash}=require('node:crypto'),{registerVkVerificationRoute}=require('/opt/planner/rpd-dist/vk-verification-route.js');
++ const j=fixture(t),before=j.read(binding),app=Fastify();t.after(()=>app.close());const token='synthetic-bearer';let code='RPD_VK_CLIP_LISTING_UNCONFIRMED',reads=0,stops=0;
++ registerVkVerificationRoute(app,'',{scope,authTokenSha256:createHash('sha256').update(token).digest('hex'),journal:j,async withBrowser(fn){return fn();},async observe(){reads++;throw Error(code);},async stop(){stops++;}});
++ const request={method:'POST',url:'/verify-publication',headers:{authorization:`Bearer ${token}`},payload:{binding,traceId:deliveryTraceId(binding),claimedPublicUrl:'https://vk.ru/clip-987_9'}};
++ const r=await app.inject(request);assert.equal(r.statusCode,409);assert.equal(r.json().code,code);assert.equal(r.json().retryAllowed,false);
++ code='CANARY_PRIVATE_DOM';const unknown=await app.inject(request);assert.equal(unknown.json().code,'RPD_VERIFICATION_UNAVAILABLE');assert.equal(unknown.body.includes('CANARY'),false);
++ assert.equal(reads,2);assert.equal(stops,2);assert.deepEqual(j.read(binding),before);
++});
++
++test('direct native Clip evidence requires exact head, embed and playable player identity; never a requested URL alone',()=>{
++ const{directClipDomEvidence}=require('/opt/planner/rpd-dist/vk-direct-clip-identity.js');
++ const priorDoc=global.document,priorStyle=global.getComputedStyle;let head='https://vk.ru/clip-987_9',embed='https://vk.com/video_ext.php?oid=-987&id=9&hash=CANARY',player='video_player_-987_9',body='Fixture',ready=1;
++ const node={parentElement:null,getAttribute(name){return name==='id'?player:null;}};
++ const video={parentElement:node,getAttribute(){return null;},getBoundingClientRect(){return{width:300,height:500};},duration:60,get readyState(){return ready;}};
++ global.document={get body(){return{textContent:body};},querySelector(selector){return{getAttribute(){return selector.includes('og:url')||selector.includes('canonical')?head:embed;}};},querySelectorAll(){return[video];}};
++ global.getComputedStyle=()=>({display:'block',visibility:'visible'});
++ const run=()=>directClipDomEvidence({objectId:'clip-987_9',ownerId:'-987'});
++ try{assert.deepEqual(run(),{headMatches:true,headPresent:true,canonicalMatches:true,embedPresent:true,embedMatches:true,videoPresent:true,playerMatches:true,playable:true,unavailable:false});
++ player='video_player_-987_10';assert.equal(run().playable,false);player='video_player_-987_9';
++ embed='https://vk.com/video_ext.php?oid=-988&id=9';assert.equal(run().headMatches,false);embed='https://vk.com/video_ext.php?oid=-987&id=9';
++ head='https://evil.invalid/clip-987_9';assert.equal(run().headMatches,false);head='https://vk.ru/clip-987_9';
++ ready=0;assert.equal(run().playable,false);ready=1;body='Видео удалено';assert.equal(run().unavailable,true);assert.equal(run().playable,false);
++ assert.equal(JSON.stringify(run()).includes('CANARY'),false);
++ }finally{if(priorDoc===undefined)delete global.document;else global.document=priorDoc;if(priorStyle===undefined)delete global.getComputedStyle;else global.getComputedStyle=priorStyle;}
++});
++test('unlisted direct Clip uses matching native player evidence without a second publication or a new candidate',async()=>{
++ const{observeNativeClip}=require('/opt/planner/rpd-dist/vk-native-observation.js');let current='',probes=0;const visits=[];
++ const loc={first(){return this;},async innerText(){return'Fixture';},async isVisible(){return true;},async evaluateAll(){return[];}};
++ const page={async goto(url){current=url;visits.push(url);},url(){return current;},async waitForTimeout(){},async evaluate(){probes++;return{headMatches:true,playerMatches:true,playable:probes>=2,unavailable:false};},locator(selector){return selector==='input[type="password"]'?{first(){return this;},async isVisible(){return false;}}:loc;}};
++ const result=await observeNativeClip(page,'-987','https://vk.ru/clip-987_9',Date.now()+45000,new AbortController().signal);
++ assert.equal(result.objectId,'clip-987_9');assert.equal(visits.length,3);assert.ok(probes>=2);
++});
++
++test('closed native readiness booleans cross actual authenticated HTTP without DOM/attribute values or journal writes',async t=>{
++ const Fastify=require('fastify'),{createHash}=require('node:crypto'),{registerVkVerificationRoute}=require('/opt/planner/rpd-dist/vk-verification-route.js'),{NativeReadinessError}=require('/opt/planner/rpd-dist/vk-native-diagnostics.js');
++ const j=fixture(t),before=j.read(binding),app=Fastify();t.after(()=>app.close());const token='synthetic-bearer',readiness={headPresent:true,canonicalMatches:false,embedPresent:false,embedMatches:false,videoPresent:true,playerMatches:false,playable:false,unavailable:false};
++ registerVkVerificationRoute(app,'',{scope,authTokenSha256:createHash('sha256').update(token).digest('hex'),journal:j,async withBrowser(fn){return fn();},async observe(){throw new NativeReadinessError('RPD_VK_CLIP_LISTING_UNCONFIRMED',readiness);},async stop(){}});
++ const r=await app.inject({method:'POST',url:'/verify-publication',headers:{authorization:`Bearer ${token}`},payload:{binding,traceId:deliveryTraceId(binding),claimedPublicUrl:'https://vk.ru/clip-987_9'}});
++ assert.equal(r.statusCode,409);assert.deepEqual(r.json().nativeReadiness,readiness);assert.equal(r.body.includes(token),false);assert.deepEqual(j.read(binding),before);
++});

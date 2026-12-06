@@ -10,16 +10,19 @@ const nativeCode=z.enum([
     'RPD_UNAUTHORIZED','RPD_INVALID','VK_NATIVE_VERIFICATION_UNAVAILABLE',
 ]);
 type Code=z.infer<typeof nativeCode>;
+const readinessSchema=z.object({headPresent:z.boolean(),canonicalMatches:z.boolean(),embedPresent:z.boolean(),embedMatches:z.boolean(),videoPresent:z.boolean(),playerMatches:z.boolean(),playable:z.boolean(),unavailable:z.boolean()}).strict();
+type Readiness=z.infer<typeof readinessSchema>;
 /** Carries only a closed code; provider bodies and browser exceptions are never retained. */
 export class VkNativeVerificationError extends Error {
-    constructor(readonly code:Code){super(`[${code}]`);this.name='VkNativeVerificationError';}
+    constructor(readonly code:Code,readonly readiness?:Readiness){super(`[${code}]`);this.name='VkNativeVerificationError';}
 }
 /** Consume bounded failure JSON and discard unreviewed fields, including any secrets. */
 export async function nativeVerificationFailure(response:Response):Promise<VkNativeVerificationError> {
     try{
         const raw=await boundedRemoteJson(response);
         const parsed=z.object({code:nativeCode}).safeParse(raw);
-        return new VkNativeVerificationError(parsed.success?parsed.data.code:'VK_NATIVE_VERIFICATION_UNAVAILABLE');
+        const readiness=z.object({nativeReadiness:readinessSchema}).safeParse(raw);
+        return new VkNativeVerificationError(parsed.success?parsed.data.code:'VK_NATIVE_VERIFICATION_UNAVAILABLE',readiness.success?readiness.data.nativeReadiness:undefined);
     }catch{
         // Malformed/oversized bodies cannot provide authority or leak their contents.
         return new VkNativeVerificationError('VK_NATIVE_VERIFICATION_UNAVAILABLE');
@@ -34,7 +37,7 @@ export function nativeVerificationDiagnostic(error:unknown):Record<string,unknow
         :code==='RPD_BINDING_CONFLICT'||code==='RPD_SCOPE'||code==='RPD_RECOVERY'
         ?'Inspect the retained original attempt and exact registered binding; do not reset custody or change the publication key.'
         :'Inspect this bounded native observation stage in the registered executor. Repair readonly page readiness or selectors, then repeat reconciliation only.';
-    return{error:code,code,stage:'native_observation',
+    return{error:code,code,stage:'native_observation',...(error.readiness?{native_readiness:error.readiness}:{}),
         cause:'The registered VK executor could not confirm the requested existing Clip during its bounded native read.',
         action,retryAllowed:false,retry_allowed:false,submission_permitted:false};
 }

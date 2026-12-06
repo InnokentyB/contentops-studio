@@ -29,6 +29,8 @@ async function snapshot(db:Db,input:Scope) {
         ||await db.workItem.findFirst({where:{project_id:input.projectId,content_item_id:input.taskId,kind:'browser_publish',state:{in:['claimed','queued']}},select:{id:true}}))throw Error('[VK_OTHER_LIFECYCLE_HELD]');
     return{task,accountId,packageHash,mediaSha256,approval,sendClaimId,wireRevision,revision:task.accepted_revision,videoUrl:task.selected_asset.file_url,idempotencyKey:approval.idempotency_key};
 }
+/** Shared immutable task/release/claim guard; no external request or write. */
+export async function vkVerificationSnapshot(db:Db,input:Scope):ReturnType<typeof snapshot>{return snapshot(db,input);}
 /** Registered-adapter proof only, followed by the real canonical writer under original package/owner locks. */
 export async function reconcileVerifiedVkPublication(input:Scope):Promise<{state:'VERIFIED'|'NEEDS_OWNER_ATTESTATION'|'IDENTITY_UNCONFIRMED';retryAllowed:false;factId?:number;permalink?:string;receipt_verified?:true;observed?:VkObservedClip;traceId?:string}> {
     const initial=await snapshot(prisma,input);
