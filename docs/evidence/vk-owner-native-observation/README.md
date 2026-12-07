@@ -39,3 +39,12 @@ returning secrets. Existing adapter bearer, tenant/channel/installation and exac
 account checks remain mandatory. New RED/GREEN cases cover encrypted unrelated
 credentials without a master key, unchanged input, foreign tenant/account and
 malformed identities. These cases are included in regular CI.
+
+Native SPA follow-up: the real registered read found the exact visible playable
+player but no head/canonical/embed metadata, because VK renders Clips dynamically.
+The reader now also recognizes the exact native owner/object player inside VK's
+ShortVideo/Clip-specific player context. Generic videos, other objects, hidden or
+unplayable players, foreign accounts and unavailable objects remain unconfirmed.
+No Submit, original-attempt authority, receipt or journal logic changed.
+Synthetic DOM RED->GREEN and all98 provider regressions pass; provider build and
+quality gate pass with unchanged7096 baseline. No real send used for validation.
