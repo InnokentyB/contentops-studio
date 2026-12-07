@@ -1,3 +1,4 @@
+import type {OwnerObservedAttestation} from './unified_publication_contract';
 import { z } from 'zod';
 import type { RemotePrincipal } from '../mcp/remote-auth';
 import {
@@ -74,6 +75,7 @@ export interface UnifiedPublicationDeps {
         state: 'RECONCILED_ABSENT'; retryAllowed: true; remoteResolved: true;
         previousState: string | null; ownerReleaseRequired: true;
     }>;
+    reconcileOwnerObserved?(task:UnifiedTaskRecord,input:{traceId?:string;confirmedPermalink?:string;ownerAttestation?:OwnerObservedAttestation},owner:{userId:number;actorId:string}):Promise<object>;
     reconcileVerifiedRemote?(task:UnifiedTaskRecord,traceId:string,claimedPublicUrl:string|undefined,actorId:string):Promise<{
         state:'VERIFIED'|'NEEDS_OWNER_ATTESTATION'|'IDENTITY_UNCONFIRMED';retryAllowed:false;factId?:number;permalink?:string;
     }>;
@@ -224,6 +226,10 @@ export async function reconcilePublication(
     const owner = await requireOwner(deps, args.projectId, principal);
     const task = await deps.getTask(args.projectId, args.taskId);
     if (!task) throw Error('[TASK_NOT_FOUND]');
+    if(args.ownerAttestation){
+        if(!deps.reconcileOwnerObserved)throw Error('[OWNER_NATIVE_UNAVAILABLE]');
+        return deps.reconcileOwnerObserved(task,args,owner);
+    }
     if(args.verifyExisting){
         if(task.publication_fact?.outcome==='published')return{state:'ALREADY_PUBLISHED' as const,retryAllowed:false,factId:task.publication_fact.id,permalink:task.publication_fact.permalink};
         if(!args.traceId||!deps.reconcileVerifiedRemote)throw Error('[VK_VERIFICATION_UNAVAILABLE]');

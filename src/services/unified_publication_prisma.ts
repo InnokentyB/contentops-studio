@@ -1,3 +1,4 @@
+import {reconcileOwnerObservedVk} from './vk_owner_observed_reconciliation';
 import {persistPublicationTrace} from './publication_trace';
 import {publicationRemoteFailureOutcome} from './publication_remote_outcome';
 import prisma from '../db';
@@ -159,6 +160,10 @@ function createDeps(client: Prisma.TransactionClient | typeof prisma): UnifiedPu
         },
         async recoverRemoteAbsence(task,actorId) {
             return recoverAbsentVkPublication({projectId:task.project_id,taskId:task.id,actorId},vkAbsenceRecoveryDependencies(prisma));
+        },
+        async reconcileOwnerObserved(task,input){
+            if(task.channel?.type!=='vk'||!input.traceId||!input.confirmedPermalink||!input.ownerAttestation)throw Error('[OWNER_NATIVE_INPUT_INVALID]');
+            return reconcileOwnerObservedVk({projectId:task.project_id,taskId:task.id,traceId:input.traceId,claimedPublicUrl:input.confirmedPermalink,...input.ownerAttestation});
         },
         async reconcileVerifiedRemote(task,traceId,claimedPublicUrl,actorId){
             if(task.channel?.type!=='vk')throw Error('[VK_VERIFICATION_UNAVAILABLE]');

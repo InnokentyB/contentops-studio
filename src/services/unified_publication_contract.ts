@@ -40,6 +40,17 @@ export const publishPublicationInput = z.object({
     idempotencyKey: z.string().trim().min(1).max(200),
 }).strict();
 
+/** Explicit Owner accounting request; no receipt or transport authority. */
+export const ownerObservedAttestation = z.object({
+    expectedAcceptedRevision: positiveId,
+    expectedPackageHash: sha256Hex,
+    expectedManifestChecksum: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+    expectedFactSha256: z.null(),
+    ownerConfirmationReference: z.string().trim().min(10).max(2048),
+    idempotencyKey: z.string().trim().min(1).max(200),
+}).strict().refine(v=>![v.ownerConfirmationReference,v.idempotencyKey].some(ref=>/(?:bearer\s|authorization|cookie\s*[:=]|access[_-]?token|token\s*=|https?:\/\/[^\s]+\?)/i.test(ref)), 'Unsafe reference');
+export type OwnerObservedAttestation = z.infer<typeof ownerObservedAttestation>;
+
 export const reconcilePublicationInput = z.object({
     projectId: positiveId,
     taskId: positiveId,
@@ -47,10 +58,12 @@ export const reconcilePublicationInput = z.object({
     confirmedPermalink: safeHttpsUrl.optional(),
     confirmedAbsent: z.boolean().optional(),
     verifyExisting: z.boolean().optional(),
+    ownerAttestation: ownerObservedAttestation.optional(),
     traceId: z.string().regex(/^[a-f0-9]{32}$/).optional(),
 }).strict().refine((v) => !(v.confirmedPermalink && v.confirmedAbsent), 'Provide either confirmedPermalink or confirmedAbsent, not both')
     .refine(v=>!v.verifyExisting||(Boolean(v.traceId)&&!v.confirmedAbsent),'Verification requires the original trace and cannot reset absence')
-    .refine(v=>v.verifyExisting||v.traceId===undefined,'Trace requires verification');
+    .refine(v=>v.verifyExisting||v.traceId===undefined,'Trace requires verification')
+    .refine(v=>!v.ownerAttestation||(v.verifyExisting&&Boolean(v.confirmedPermalink)&&!v.confirmedAbsent),'Owner attestation requires native verification and exact URL');
 
 export interface PublicationPackageIdentity {
     projectId: number;

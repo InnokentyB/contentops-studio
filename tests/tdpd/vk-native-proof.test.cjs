@@ -78,3 +78,12 @@ test('native diagnostic crosses actual MCP wire with remediation and no publicat
  assert.equal(result.isError,true);assert.equal(result.structuredContent.code,'RPD_VK_CLIP_LISTING_UNCONFIRMED');assert.equal(result.structuredContent.submission_permitted,false);assert.equal(result.structuredContent.retry_allowed,false);assert.match(result.structuredContent.action,/reconciliation only/);assert.equal(result.structuredContent.stage,'native_observation');}
  finally{await client.close();await server.close();}
 });
+
+test('native boolean readiness projection strips unknown fields and never changes fact/receipt authority',async()=>{
+ const{nativeVerificationFailure,nativeVerificationDiagnostic}=require('../../src/services/vk_native_verification_diagnostics.ts');
+ const nativeReadiness={headPresent:true,canonicalMatches:false,embedPresent:false,embedMatches:false,videoPresent:true,playerMatches:false,playable:false,unavailable:false};
+ const good=nativeVerificationDiagnostic(await nativeVerificationFailure(Response.json({code:'RPD_VK_CLIP_LISTING_UNCONFIRMED',nativeReadiness,secret:'CANARY'})));
+ assert.deepEqual(good.native_readiness,nativeReadiness);assert.equal(good.submission_permitted,false);assert.equal(JSON.stringify(good).includes('CANARY'),false);
+ const unsafe=nativeVerificationDiagnostic(await nativeVerificationFailure(Response.json({code:'RPD_VK_CLIP_LISTING_UNCONFIRMED',nativeReadiness:{...nativeReadiness,rawDom:'CANARY'}})));
+ assert.equal(unsafe.native_readiness,undefined);assert.equal(JSON.stringify(unsafe).includes('CANARY'),false);
+});

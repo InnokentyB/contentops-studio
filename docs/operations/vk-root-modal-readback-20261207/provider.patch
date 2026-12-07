@@ -1,0 +1,324 @@
+diff --git a/docs/operations/vk1305-readback-repair.md b/docs/operations/vk1305-readback-repair.md
+new file mode 100644
+index 00000000..91b55846
+--- /dev/null
++++ b/docs/operations/vk1305-readback-repair.md
+@@ -0,0 +1,16 @@
++# Owner-authorized readback repair, no send
++
++Direct Owner request: investigate task1305 retained logs, repair automatic permalink and confirm supplied existing clip. Original trace63f5cdbcbe719b18d2feb0ff642e458a remains unchanged. No Publish, reset or new attempt. Owner link is observation/association evidence, never automatic original receipt.
++LOCK/QAR: diagnose actual native collection through the same registered verification route/session; closed bounded counters and route categories only, no DOM/attributes/secrets. Verify current real object in collection plus exact playable native object before declaring selector repair. Architecture: shared generic native inventory reader/observer; no task-specific provider logic or alternate VK access. Risks: ordinary video/wall/foreign identity cannot become Clip evidence; ambiguous new candidates remain unresolved. Existing masks/rights/tenant/journal/UNKNOWN controls retained. All execution Docker. Tests first, provider build/regression/quality, rollback-backed executor rollout. Next-send UAT remains separate; no new publication in this work.
++
++## Proven root cause and shared repair
++
++Real registered read-only observation of the supplied existing object succeeded, but collection projection returned0. Closed diagnostics then proved:5 HTTPS VK Clip links,5 same-owner links, root path `/`,5 `z` values with native Clip identities, no ordinary video links. Both DOM inventory and URL decoder accepted the `z=clip` parameter only under `/clips…`, so they silently discarded every actual root-modal link. Additional DOM selectors, changed collection route and transient-navigation retries alone could not repair this URL parsing error.
++
++Shared fix accepts explicit same-owner native Clip `z` only on VK HTTPS root `/` as well as native Clips routes, always emits canonical direct Clip identities, and discards query suffixes. Foreign hosts/accounts, credentials, HTTP, ordinary video/wall, unrelated query keys and away routes remain rejected. No new domain/access/API/session/endpoint or send authority. Root-modal adapter scenario verifies exactly one Submit plus independent playable observation before receipt. Existing-object read-only UAT must show collection count5 and targetListed=true before acceptance of this repair; no new publication.
++
++## Hydration race found during real no-send verification
++
++After the root-modal parser repair, one fresh native read saw0 links, while a second fresh read saw all5 and targetListed=true. The same canonical route is asynchronous. Previous post-submit code navigated to the collection again every loop, resetting a document that may need longer than2seconds to hydrate. The pre-submit code also treated an unhydrated zero as an empty baseline, risking old objects appearing new.
++
++Shared repair: wait up to20 bounded500ms reads for a non-empty baseline or an explicit native empty state before mutation; unknown blank remains a pre-submit readback failure. After the sole Submit, inspect the current document, navigate to the native collection once if needed, then poll that document at most40x500ms. No repeated upload/Submit and no arbitrary reset. Existing-object verification now gives the native collection up to20x500ms before exact-object fallback; all remain within existing cancellation/deadline/cleanup controls. Delayed inventory and explicit-empty/unknown baselines plus actual-adapter no-reload scenarios reproduce RED then GREEN. No new business admission prerequisite, account/domain/session or send authority.
+diff --git a/ops/provider-delivery/Dockerfile.overlay b/ops/provider-delivery/Dockerfile.overlay
+new file mode 100644
+index 00000000..766218e8
+--- /dev/null
++++ b/ops/provider-delivery/Dockerfile.overlay
+@@ -0,0 +1,8 @@
++# Reviewed code-only overlay: caller pins an already verified runtime by image digest.
++# No dependency install, network, browser launch or change to runtime user/sandbox.
++ARG BASE_RUNTIME
++FROM ${BASE_RUNTIME}
++ARG RPD_SOURCE_REVISION
++LABEL org.opencontainers.image.revision=$RPD_SOURCE_REVISION
++COPY --chown=10071:10071 rpd-dist /opt/planner/rpd-dist
++USER 10071:10071
+diff --git a/services/provider-delivery/src/vk-browser-adapter.ts b/services/provider-delivery/src/vk-browser-adapter.ts
+index ce9b9fa5..6f2fc8a1 100644
+--- a/services/provider-delivery/src/vk-browser-adapter.ts
++++ b/services/provider-delivery/src/vk-browser-adapter.ts
+@@ -1,7 +1,8 @@
+ import type {DeliveryPhase} from './delivery-trace';
+ import {waitForClipReady} from './clip-processing';
+ import {isReadbackNavigationInterruption} from './vk-clip-readback';
+-import {nativeClipCollectionUrl,readNativeClipInventory} from './vk-clip-inventory';
++import {nativeClipCollectionUrl,readNativeClipInventory,readReadyNativeClipInventory} from './vk-clip-inventory';
++import {clipInventoryDiagnostics} from './vk-clip-diagnostics';
+ import {downloadVkClip} from './vk-media-download';
+ import {mkdirSync, writeFileSync, unlinkSync} from 'node:fs';
+ import {join} from 'node:path';
+@@ -255,7 +256,8 @@ export class VkBrowserDeliveryAdapter implements DeliveryAdapter {
+             await page.waitForTimeout(2000);
+             if (await detectChallengeRequired(page)) throw Error('RPD_CHALLENGE_REQUIRED');
+             if (await detectLoginRequired(page)) throw Error('RPD_LOGIN_REQUIRED');
+-            const beforeClipIds = await readLatestClipIds(page, ownerId);
++            const beforeClipIds = await readReadyNativeClipInventory(page, ownerId,signal);
++            console.info(JSON.stringify({version:1,component:'vk_clip_readback',event:'inventory_baseline',count:beforeClipIds.size}));
+ 
+             hooks.phase?.('session_check');
+             await page.goto(url, {waitUntil: 'domcontentloaded', timeout: 45000});
+@@ -317,22 +319,28 @@ export class VkBrowserDeliveryAdapter implements DeliveryAdapter {
+             await submitBtn.click();
+ 
+             hooks.phase?.('readback');
+-            let publishedClipId: string | undefined;
+-            for (let i = 0; i < 15; i++) {
+-                if (signal.aborted) throw Error('RPD_CANCELLED');
+-                await page.waitForTimeout(2000);
+-                const inlineIds = await readLatestClipIds(page, ownerId);
+-                const inlineNew=[...inlineIds].filter(id=>!beforeClipIds.has(id));
+-                if(inlineNew.length>1)throw Error('RPD_VK_CLIP_READBACK_MISSING');
+-                if(inlineNew.length===1){publishedClipId=inlineNew[0];break;}
++            const newClip=(ids:Set<string>):string|undefined=>{
++                const fresh=[...ids].filter(id=>!beforeClipIds.has(id));
++                if(fresh.length>1)throw Error('RPD_VK_CLIP_READBACK_MISSING');
++                return fresh[0];
++            };
++            await page.waitForTimeout(2000);
++            let publishedClipId=newClip(await readLatestClipIds(page,ownerId));
++            if(!publishedClipId){
+                 try{await page.goto(clipsUrl, {waitUntil: 'domcontentloaded', timeout: 30000});}
+-                catch(error:unknown){if(signal.aborted)throw Error('RPD_CANCELLED');if(isReadbackNavigationInterruption(error))continue;if(error instanceof Error&&error.name==='TimeoutError')throw error;throw Error('RPD_VK_CLIP_READBACK_NAVIGATION_FAILED');}
+-                const afterIds = await readLatestClipIds(page, ownerId);
+-                const afterNew=[...afterIds].filter(id=>!beforeClipIds.has(id));
+-                if(afterNew.length>1)throw Error('RPD_VK_CLIP_READBACK_MISSING');
+-                if(afterNew.length===1){publishedClipId=afterNew[0];break;}
++                catch(error:unknown){if(signal.aborted)throw Error('RPD_CANCELLED');if(!isReadbackNavigationInterruption(error)){if(error instanceof Error&&error.name==='TimeoutError')throw error;throw Error('RPD_VK_CLIP_READBACK_NAVIGATION_FAILED');}}
++                // Poll this document; repeated goto resets VK's asynchronous collection loading.
++                for(let round=0;round<40;round++){
++                    if(signal.aborted)throw Error('RPD_CANCELLED');
++                    await page.waitForTimeout(500);
++                    publishedClipId=newClip(await readLatestClipIds(page,ownerId));
++                    if(publishedClipId)break;
++                }
++            }
++            if (!publishedClipId) {
++                console.info(JSON.stringify({version:1,component:'vk_clip_readback',event:'readback_missing',beforeCount:beforeClipIds.size,...await page.evaluate(clipInventoryDiagnostics,ownerId)}));
++                throw Error('RPD_VK_CLIP_READBACK_MISSING');
+             }
+-            if (!publishedClipId) throw Error('RPD_VK_CLIP_READBACK_MISSING');
+             const sighting=await observeNativeClip(page,ownerId,`https://vk.com/${publishedClipId}`,Date.now()+20000,signal);
+             if(sighting?.objectId!==publishedClipId)throw Error('RPD_VK_CLIP_READBACK_MISSING');
+ 
+diff --git a/services/provider-delivery/src/vk-clip-diagnostics.ts b/services/provider-delivery/src/vk-clip-diagnostics.ts
+new file mode 100644
+index 00000000..dd5a7739
+--- /dev/null
++++ b/services/provider-delivery/src/vk-clip-diagnostics.ts
+@@ -0,0 +1,60 @@
++export interface ClipInventoryDiagnostics {
++    route:'community_clips'|'legacy_community_clips'|'clips'|'clip'|'club'|'other';
++    ready:boolean;clipTitle:boolean;anchorCount:number;clipHrefCount:number;videoHrefCount:number;
++    clipHashCount:number;videoQueryCount:number;shortVideoNodes:number;typedClipNodes:number;
++    videoNodes:number;iframeNodes:number;jsonVideoNodes:number;emptyHint:boolean;notFoundHint:boolean;
++    vkClipLinks:number;vkVideoClipLinks:number;otherClipLinks:number;ownClipLinks:number;
++    directClipPaths:number;nestedClipPaths:number;otherClipPaths:number;
++    clipRoutePatterns:string[];clipZPresent:number;clipZValid:number;clipHttpsLinks:number;
++}
++/** Browser-only closed counters: never returns DOM text, attribute values, IDs or URLs. */
++export function clipInventoryDiagnostics(ownerId:string):ClipInventoryDiagnostics {
++    const path=location.pathname;
++    const route:ClipInventoryDiagnostics['route']=/^\/clips-\d+$/.test(path)?'community_clips'
++        :/^\/clips\/club\d+$/.test(path)?'legacy_community_clips':/^\/clips(?:\/|$)/.test(path)?'clips'
++        :/^\/clip-\d+_\d+$/.test(path)?'clip':/^\/club\d+$/.test(path)?'club':'other';
++    const anchors=Array.from(document.querySelectorAll('a[href]')).slice(0,8192);
++    let clipHrefCount=0,videoHrefCount=0,clipHashCount=0,videoQueryCount=0;
++    let vkClipLinks=0,vkVideoClipLinks=0,otherClipLinks=0,ownClipLinks=0,directClipPaths=0,nestedClipPaths=0,otherClipPaths=0;
++    const patterns=new Set<string>();let clipZPresent=0,clipZValid=0,clipHttpsLinks=0;
++    for(const node of anchors){
++        const href=(node.getAttribute('href')??'').slice(0,4096);
++        const clip=/(?:\/|z=|%2F)clip(-\d+)_\d+/.exec(href);
++        if(clip){
++            clipHrefCount++;if(clip[1]===ownerId)ownClipLinks++;
++            if(URL.canParse(href,'https://vk.com')){
++                const u=new URL(href,'https://vk.com');
++                if(u.protocol==='https:')clipHttpsLinks++;
++                const z=u.searchParams.get('z');if(z!==null)clipZPresent++;
++                if(z&&/^clip-\d+_\d+(?:\/|$)/.test(z))clipZValid++;
++                const tokens=new Set(['clips','clip','shorts','club','video','videos','al_video.php','away.php']);
++                const pattern=u.pathname.split('/').slice(0,8).map(segment=>!segment?'':tokens.has(segment)?segment
++                    :/^-?\d+$/.test(segment)?':id':/^clips-\d+$/.test(segment)?'clips:id':/^club\d+$/.test(segment)?'club:id'
++                    :/^clip-\d+_\d+$/.test(segment)?':clip':':other').join('/');
++                if(patterns.size<4)patterns.add(pattern);
++                if(['vk.com','vk.ru','www.vk.com','www.vk.ru'].includes(u.hostname))vkClipLinks++;
++                else if(['vkvideo.ru','www.vkvideo.ru'].includes(u.hostname))vkVideoClipLinks++;
++                else otherClipLinks++;
++                if(/^\/clip-\d+_\d+/.test(u.pathname))directClipPaths++;
++                else if(/^\/clips\/clip-\d+_\d+/.test(u.pathname))nestedClipPaths++;
++                else otherClipPaths++;
++            }
++        }
++        if(/(?:\/|z=|%2F)video-\d+_\d+/.test(href))videoHrefCount++;
++        if(/#.*clip-\d+_\d+/.test(href))clipHashCount++;
++        if(/[?&]z=video/.test(href))videoQueryCount++;
++    }
++    let jsonVideoNodes=0;
++    for(const node of Array.from(document.querySelectorAll('[data-video]')).slice(0,1024)){
++        if((node.getAttribute('data-video')??'').startsWith('{'))jsonVideoNodes++;
++    }
++    const body=(document.body?.textContent??'').slice(0,16000);
++    return {route,ready:document.readyState==='complete',clipTitle:/клип|clips/i.test(document.title??''),anchorCount:anchors.length,
++        clipHrefCount,videoHrefCount,clipHashCount,videoQueryCount,vkClipLinks,vkVideoClipLinks,otherClipLinks,ownClipLinks,directClipPaths,nestedClipPaths,otherClipPaths,
++        clipRoutePatterns:[...patterns],clipZPresent,clipZValid,clipHttpsLinks,
++        shortVideoNodes:Math.min(1024,document.querySelectorAll('[class*="ShortVideo"], [class*="short_video"], [class*="ClipPlayer"]').length),
++        typedClipNodes:Math.min(1024,document.querySelectorAll('[data-clip-id], [data-short-video-id]').length),
++        videoNodes:Math.min(16,document.querySelectorAll('video').length),iframeNodes:Math.min(16,document.querySelectorAll('iframe').length),
++        jsonVideoNodes,emptyHint:/пока нет клипов|нет опубликованных клипов|клипы не найдены|no clips/i.test(body),
++        notFoundHint:/страница не найдена|страница удалена|page not found|не удалось найти страницу/i.test(body)};
++}
+diff --git a/services/provider-delivery/src/vk-clip-inventory.ts b/services/provider-delivery/src/vk-clip-inventory.ts
+index 1f07f006..7de7ca8e 100644
+--- a/services/provider-delivery/src/vk-clip-inventory.ts
++++ b/services/provider-delivery/src/vk-clip-inventory.ts
+@@ -1,5 +1,6 @@
+ import type {Page} from 'playwright';
+ import {extractNativeClipIds} from './vk-clip-readback';
++import {clipInventoryDiagnostics} from './vk-clip-diagnostics';
+ /** Native community Clips collection, not an ordinary video or club feed route. */
+ export function nativeClipCollectionUrl(ownerId:string):string {
+     if(!/^-[1-9]\d{0,18}$/.test(ownerId))throw Error('RPD_VK_ACCOUNT_INVALID');
+@@ -19,7 +20,7 @@ export function clipInventoryDom(ownerId:string):string[] {
+         const u=new URL(raw,'https://vk.com');
+         if(u.protocol!=='https:'||u.username||u.password||u.port||!['vk.com','vk.ru','www.vk.com','www.vk.ru'].includes(u.hostname))continue;
+         add(u.pathname.slice(1));
+-        if(/^\/clips(?:-\d+|\/[^?]*)?$/.test(u.pathname))add(u.searchParams.get('z')??'');
++        if(u.pathname==='/'||/^\/clips(?:-\d+|\/[^?]*)?$/.test(u.pathname))add(u.searchParams.get('z')??'');
+     }
+     for(const node of Array.from(document.querySelectorAll('[data-clip-id], [data-short-video-id], [class*="ShortVideo"], [class*="short_video"], [class*="ClipPlayer"]')).slice(0,1024)){
+         const typed=node.getAttribute('data-clip-id')??node.getAttribute('data-short-video-id');
+@@ -51,3 +52,17 @@ export async function readNativeClipInventory(page:Page,ownerId:string):Promise<
+     }
+     throw Error('RPD_VK_CLIP_READBACK_DOM_FAILED');
+ }
++/** Do not mistake a not-yet-hydrated community for an empty pre-submit baseline. */
++export async function readReadyNativeClipInventory(page:Page,ownerId:string,signal:AbortSignal):Promise<Set<string>> {
++    for(let round=0;round<20;round++){
++        if(signal.aborted)throw Error('RPD_CANCELLED');
++        const ids=await readNativeClipInventory(page,ownerId);
++        if(ids.size)return ids;
++        let empty=false;
++        try{empty=(await page.evaluate(clipInventoryDiagnostics,ownerId)).emptyHint;}
++        catch{throw Error('RPD_VK_CLIP_READBACK_DOM_FAILED');}
++        if(empty)return ids;
++        if(round<19)await page.waitForTimeout(500);
++    }
++    throw Error('RPD_VK_CLIP_READBACK_MISSING');
++}
+diff --git a/services/provider-delivery/src/vk-clip-readback.ts b/services/provider-delivery/src/vk-clip-readback.ts
+index 14edc9cc..95a050d8 100644
+--- a/services/provider-delivery/src/vk-clip-readback.ts
++++ b/services/provider-delivery/src/vk-clip-readback.ts
+@@ -7,7 +7,8 @@ export function extractNativeClipIds(hrefs:readonly string[],ownerId:string):Set
+         const url=new URL(href,'https://vk.com');
+         if(url.protocol!=='https:'||url.username||url.password||url.port||!['vk.com','vk.ru','www.vk.com','www.vk.ru'].includes(url.hostname))continue;
+         const values=[url.pathname.slice(1)];
+-        if(/^\/clips(?:-\d+|\/[^?]*)?$/.test(url.pathname))values.push(url.searchParams.get('z')??'');
++        // VK's native collection also links its Clip modal from /?z=clip-… .
++        if(url.pathname==='/'||/^\/clips(?:-\d+|\/[^?]*)?$/.test(url.pathname))values.push(url.searchParams.get('z')??'');
+         for(const value of values){const match=/^clip(-[1-9]\d*)_([1-9]\d*)(?:\/|$)/.exec(value);if(match&&match[1]===ownerId)ids.add(`clip${match[1]}_${match[2]}`);}
+     }
+     return ids;
+diff --git a/services/provider-delivery/src/vk-native-observation.ts b/services/provider-delivery/src/vk-native-observation.ts
+index 05200735..16235422 100644
+--- a/services/provider-delivery/src/vk-native-observation.ts
++++ b/services/provider-delivery/src/vk-native-observation.ts
+@@ -5,6 +5,7 @@ import type {NativeObservationCode} from './vk-native-diagnostics';
+ import {NativeReadinessError,type NativeReadiness} from './vk-native-diagnostics';
+ import {directClipDomEvidence} from './vk-direct-clip-identity';
+ import {nativeClipCollectionUrl,readNativeClipInventory} from './vk-clip-inventory';
++import {clipInventoryDiagnostics} from './vk-clip-diagnostics';
+ /** Closed, community-bound URL projection; wall identity is never treated as Clip identity. */
+ export function nativeObservationTarget(raw:string,accountId:string):string {
+     if(!/^-[1-9]\d{0,18}$/.test(accountId)||!URL.canParse(raw))throw Error('RPD_INVALID');
+@@ -25,10 +26,10 @@ export async function observeNativeClip(page:Page,accountId:string,target:string
+             throw Error(code);
+         }
+     };
+-    const poll=async(work:()=>Promise<boolean>,code:NativeObservationCode):Promise<void>=>{
+-        for(let round=0;round<8;round++){
++    const poll=async(work:()=>Promise<boolean>,code:NativeObservationCode,rounds=8):Promise<void>=>{
++        for(let round=0;round<rounds;round++){
+             if(await read(work,'RPD_VK_NATIVE_DOM_UNCONFIRMED'))return;
+-            if(round<7)await read(()=>page.waitForTimeout(Math.min(500,remaining())),'RPD_VK_NATIVE_DOM_UNCONFIRMED');
++            if(round<rounds-1)await read(()=>page.waitForTimeout(Math.min(500,remaining())),'RPD_VK_NATIVE_DOM_UNCONFIRMED');
+         }
+         throw Error(code);
+     };
+@@ -56,13 +57,14 @@ export async function observeNativeClip(page:Page,accountId:string,target:string
+             const ids=await readNativeClipInventory(page,accountId);
+             inventoryCount=ids.size;
+             return ids.has(objectId);
+-        },'RPD_VK_CLIP_LISTING_UNCONFIRMED');
++        },'RPD_VK_CLIP_LISTING_UNCONFIRMED',20);
+     }catch(error:unknown){
+         if(!(error instanceof Error)||error.message!=='RPD_VK_CLIP_LISTING_UNCONFIRMED')throw error;
+         // A bounded collection is not exhaustive; inspect the exact native object instead.
+         listed=false;
+     }
+     console.info(JSON.stringify({version:1,component:'vk_clip_readback',event:'native_inventory',count:inventoryCount,targetListed:listed}));
++    console.info(JSON.stringify({version:1,component:'vk_clip_readback',event:'inventory_shape',...await page.evaluate(clipInventoryDiagnostics,accountId)}));
+     await visit(publicUrl);
+     if(!extractNativeClipIds([page.url()],accountId).has(objectId))throw Error('RPD_VK_CLIP_REDIRECT_UNCONFIRMED');
+     remaining();
+diff --git a/tests/tdpd/vk-clip-readback.test.cjs b/tests/tdpd/vk-clip-readback.test.cjs
+index dcb02ac1..9e66964f 100644
+--- a/tests/tdpd/vk-clip-readback.test.cjs
++++ b/tests/tdpd/vk-clip-readback.test.cjs
+@@ -10,19 +10,19 @@ test('Foreign account/origin, feed wall, arbitrary tracking route and video are
+ async function adapterScenario(mode){
+  const fs=require('node:fs'),root=fs.mkdtempSync('/tmp/clip-readback-'),priorFetch=global.fetch,priorHosts=process.env.RPD_MEDIA_ALLOWED_HOSTS;
+  process.env.RPD_MEDIA_ALLOWED_HOSTS='pub-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.r2.dev';const bytes=Buffer.alloc(32);bytes.write('ftyp',4);global.fetch=async()=>new Response(bytes,{headers:{'content-type':'video/mp4'}});
+- const{VkBrowserDeliveryAdapter}=require('../../services/provider-delivery/src/vk-browser-adapter.ts');let submitted=false,currentUrl='https://vk.com/clips/club7654321',clicks=0,uploads=0,closed=0,navigations=0,mutation=0,submitIntent=0,inventoryReads=0;
++ const{VkBrowserDeliveryAdapter}=require('../../services/provider-delivery/src/vk-browser-adapter.ts');let submitted=false,currentUrl='https://vk.com/clips/club7654321',clicks=0,uploads=0,closed=0,navigations=0,mutation=0,submitIntent=0,inventoryReads=0,afterNavigationReads=0;
+  const control={first(){return this;},async waitFor(){},async isVisible(){return false;},async isEnabled(){return true;},async click(){},async fill(){},async innerText(){return'VK';},async setInputFiles(){uploads++;},async evaluateAll(fn){if((mode==='dom_failure'&&submitted)||mode==='before_dom_failure')throw Error('SYNTHETIC_DOM_SECRET');return fn(submitted?[]:[{getAttribute:()=>'/clip-7654321_7'}]);}};
+  const caption={...control,async isVisible(){return true;}};
+- const page={url:()=>currentUrl,locator:selector=>selector==='video'?{...control,async isVisible(){return true;},async evaluate(){return true;}}:control,getByPlaceholder:()=>caption,getByRole:(_role,options)=>String(options.name).includes('опубликовать')?{...control,async click(){submitted=true;clicks++;if(mode==='current_url')currentUrl='https://vk.com/clips?z=clip-7654321_42%2FCANARY_PRIVATE';}}:control,
+-  async evaluate(fn){if(fn.name==='clipInventoryDom'){inventoryReads++;if(mode==='wrong_player'&&inventoryReads>2)return [];}if(fn.name!=='clipInventoryDom')return{headMatches:false,clipPlayerMatches:mode!=='wrong_player',playerMatches:true,playable:true,unavailable:false};if((mode==='dom_failure'&&submitted)||mode==='before_dom_failure')throw Error('SYNTHETIC_DOM_SECRET');if(!submitted||mode==='stale')return['/clip-7654321_7'];if(mode==='ambiguous')return['/clip-7654321_42','/clip-7654321_43'];if(['spa','wrong_player'].includes(mode))return['/clip-7654321_7','/clip-7654321_42'];return[];},
+-  async waitForTimeout(){},async goto(url){currentUrl=url;if(submitted){navigations++;if(mode==='fatal')throw Error('SYNTHETIC_FATAL');if(!['spa','ambiguous','stale','wrong_player'].includes(mode))currentUrl='https://vk.com/clips?z=clip-7654321_42%2FCANARY_PRIVATE';if(mode==='interrupted'&&navigations===1)throw Error('page.goto: net::ERR_ABORTED; navigation interrupted by another navigation');}}};
++ const page={url:()=>currentUrl,locator:selector=>selector==='video'?{...control,async isVisible(){return true;},async evaluate(){return true;}}:control,getByPlaceholder:()=>caption,getByRole:(_role,options)=>String(options.name).includes('опубликовать')?{...control,async click(){submitted=true;clicks++;if(['current_url','root_modal'].includes(mode))currentUrl=mode==='root_modal'?'https://vk.com/?z=clip-7654321_42%2FCANARY_PRIVATE':'https://vk.com/clips?z=clip-7654321_42%2FCANARY_PRIVATE';}}:control,
++  async evaluate(fn){if(fn.name==='clipInventoryDom'){inventoryReads++;if(mode==='wrong_player'&&inventoryReads>2)return [];}if(fn.name!=='clipInventoryDom')return{headMatches:false,clipPlayerMatches:mode!=='wrong_player',playerMatches:true,playable:true,unavailable:false};if((mode==='dom_failure'&&submitted)||mode==='before_dom_failure')throw Error('SYNTHETIC_DOM_SECRET');if(mode==='hydration'&&submitted){afterNavigationReads++;return navigations>0&&afterNavigationReads>=3?['/clip-7654321_42']:['/clip-7654321_7'];}if(!submitted||mode==='stale')return['/clip-7654321_7'];if(mode==='ambiguous')return['/clip-7654321_42','/clip-7654321_43'];if(['spa','wrong_player'].includes(mode))return['/clip-7654321_7','/clip-7654321_42'];return[];},
++  async waitForTimeout(){},async goto(url){currentUrl=url;if(submitted){navigations++;afterNavigationReads=0;if(mode==='fatal')throw Error('SYNTHETIC_FATAL');if(!['spa','ambiguous','stale','wrong_player','hydration'].includes(mode))currentUrl='https://vk.com/clips?z=clip-7654321_42%2FCANARY_PRIVATE';if(mode==='interrupted'&&navigations===1)throw Error('page.goto: net::ERR_ABORTED; navigation interrupted by another navigation');}}};
+  const ctx={pages:()=>[page],async close(){closed++;}},adapter=new VkBrowserDeliveryAdapter(root);adapter.launchContext=async()=>{adapter.context=ctx;return ctx;};
+  let receipt,error;
+  try{receipt=await adapter.publishClip({binding:{provider:'vk',accountId:'-7654321',attemptId:81,generation:1,packageDigest:'a'.repeat(64)},payload:{videoUrl:'https://pub-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.r2.dev/fixture.mp4',text:'Fixture caption'}},{async beforeMutation(){mutation++;},async beforeSubmit(){submitIntent++;}},new AbortController().signal);}catch(e){error=e.message;}
+  finally{global.fetch=priorFetch;if(priorHosts===undefined)delete process.env.RPD_MEDIA_ALLOWED_HOSTS;else process.env.RPD_MEDIA_ALLOWED_HOSTS=priorHosts;fs.rmSync(root,{recursive:true,force:true});}
+  return{receipt,error,clicks,uploads,closed,navigations,mutation,submitIntent};
+ }
+-for(const mode of['current_url','interrupted'])test('Actual Clip adapter returns a routed native receipt after one Submit: '+mode,async()=>{
++for(const mode of['current_url','interrupted','root_modal'])test('Actual Clip adapter returns a routed native receipt after one Submit: '+mode,async()=>{
+  const r=await adapterScenario(mode);assert.equal(r.error,undefined);assert.equal(r.receipt.objectId,'clip-7654321_42');assert.equal(r.receipt.publicUrl,'https://vk.com/clip-7654321_42');assert.equal(r.clicks,1);assert.equal(r.uploads,1);assert.equal(r.mutation,1);assert.equal(r.submitIntent,1);assert.equal(r.closed,1);assert.ok(r.navigations<=4);
+ });
+ test('Unexpected readback failure keeps a closed cause, never retries Submit or claims a receipt',async()=>{const r=await adapterScenario('fatal');assert.equal(r.error,'RPD_VK_CLIP_READBACK_NAVIGATION_FAILED');assert.equal(r.receipt,undefined);assert.equal(r.clicks,1);assert.equal(r.uploads,1);assert.equal(r.closed,1);});
+@@ -52,3 +52,31 @@ test('Repeated native navigation interruption remains a bounded closed error',as
+  const page={url:()=> 'https://vk.com/clips-7654321',async evaluate(){reads++;throw Error('Execution context was destroyed CANARY');},async waitForTimeout(){}};
+  await assert.rejects(readNativeClipInventory(page,'-7654321'),{message:'RPD_VK_CLIP_READBACK_DOM_FAILED'});assert.equal(reads,3);
+ });
++test('Native inventory diagnostic is closed counters without DOM, URL query or text',()=>{
++ const{clipInventoryDiagnostics}=require('../../services/provider-delivery/src/vk-clip-diagnostics.ts');const doc=global.document,loc=global.location;
++ const node={getAttribute:name=>name==='href'?'/clip-7654321_42?CANARY_PRIVATE':'CANARY_PRIVATE'};
++ global.location={pathname:'/clips-7654321'};global.document={readyState:'complete',body:{textContent:'CANARY_PRIVATE'},title:'Клипы',querySelectorAll:s=>s==='a[href]'?[node]:[]};
++ try{const r=clipInventoryDiagnostics('-7654321');assert.equal(r.route,'community_clips');assert.equal(r.anchorCount,1);assert.equal(r.clipHrefCount,1);assert.equal(JSON.stringify(r).includes('CANARY'),false);assert.equal(JSON.stringify(r).includes('7654321'),false);}finally{global.document=doc;global.location=loc;}
++});
++test('Native root modal Clip links observed in production resolve to canonical same-owner identities',()=>{
++ assert.deepEqual([...extractNativeClipIds(['https://vk.com/?z=clip-7654321_42%2FCANARY_PRIVATE','/?z=clip-7654321_43%2Fclips%2FCANARY_PRIVATE'],'-7654321')],['clip-7654321_42','clip-7654321_43']);
++ assert.deepEqual([...extractNativeClipIds(['https://foreign.invalid/?z=clip-7654321_42','http://vk.com/?z=clip-7654321_42','https://user:CANARY@vk.com/?z=clip-7654321_42','/?z=clip-76543210_42','/?z=video-7654321_42','/away.php?z=clip-7654321_42','/?url=clip-7654321_42'],'-7654321')],[]);
++});
++test('Actual DOM projection recognizes root modal Clip anchors without emitting their query suffix',()=>{
++ const{clipInventoryDom}=require('../../services/provider-delivery/src/vk-clip-inventory.ts');const prior=global.document;
++ const node=href=>({getAttribute:k=>k==='href'?href:null});
++ global.document={querySelectorAll:s=>s==='a[href]'?[node('/?z=clip-7654321_42%2FPRIVATE_QUERY'),node('/?z=clip-7654321_43%2FPRIVATE_QUERY'),node('/away.php?z=clip-7654321_44')]:[]};
++ try{assert.deepEqual(clipInventoryDom('-7654321'),['/clip-7654321_42','/clip-7654321_43']);}finally{global.document=prior;}
++});
++test('Native baseline waits for hydrated inventory instead of accepting transient empty DOM',async()=>{
++ const{readReadyNativeClipInventory}=require('../../services/provider-delivery/src/vk-clip-inventory.ts');let reads=0,waits=0;
++ const page={url:()=> 'https://vk.com/clips-7654321',async evaluate(fn){if(fn.name==='clipInventoryDiagnostics')return{emptyHint:false};return ++reads<4?[]:['/clip-7654321_7'];},async waitForTimeout(){waits++;}};
++ assert.deepEqual([...await readReadyNativeClipInventory(page,'-7654321',new AbortController().signal)],['clip-7654321_7']);assert.equal(reads,4);assert.equal(waits,3);
++});
++test('Unhydrated inventory is not a verified empty baseline; native explicit empty is supported',async()=>{
++ const{readReadyNativeClipInventory}=require('../../services/provider-delivery/src/vk-clip-inventory.ts');let emptyHint=false,reads=0;
++ const page={url:()=> 'https://vk.com/clips-7654321',async evaluate(fn){if(fn.name==='clipInventoryDiagnostics')return{emptyHint};reads++;return[];},async waitForTimeout(){}};
++ await assert.rejects(readReadyNativeClipInventory(page,'-7654321',new AbortController().signal),{message:'RPD_VK_CLIP_READBACK_MISSING'});assert.equal(reads,20);
++ emptyHint=true;assert.deepEqual([...await readReadyNativeClipInventory(page,'-7654321',new AbortController().signal)],[]);
++});
++test('Actual adapter waits for delayed post-submit Clip without repeatedly reloading or resending',async()=>{const r=await adapterScenario('hydration');assert.equal(r.error,undefined);assert.equal(r.receipt.objectId,'clip-7654321_42');assert.equal(r.clicks,1);assert.equal(r.uploads,1);assert.ok(r.navigations<=4);assert.equal(r.closed,1);});
