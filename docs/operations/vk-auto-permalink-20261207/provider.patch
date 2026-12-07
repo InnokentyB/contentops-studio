@@ -1,9 +1,9 @@
 diff --git a/docs/operations/vk-auto-permalink-repair.md b/docs/operations/vk-auto-permalink-repair.md
 new file mode 100644
-index 00000000..abe012c0
+index 00000000..8767e48a
 --- /dev/null
 +++ b/docs/operations/vk-auto-permalink-repair.md
-@@ -0,0 +1,12 @@
+@@ -0,0 +1,14 @@
 +# Approved bounded repair: automatic VK Clip permalink
 +
 +Owner 2026-12-07 requested repair now, next actual clip later. Operator boundary: existing Planner → same registered adapter/session; one existing Submit, bounded readback only, no new send in this repair. No task-specific code, new auth, schema, profile, receipt/fact invention or Dzen behavior changes.
@@ -16,6 +16,8 @@ index 00000000..abe012c0
 +New shared module services/provider-delivery/src/vk-clip-inventory.ts projects only bounded same-community native Clip paths from anchors and typed ShortVideo/Clip nodes. /clips<negative-owner> collection is shared by baseline and object observation. Readback requires a unique new identity and independent playable native object; unsupported/missing/ambiguous remains the compatible RPD_VK_CLIP_READBACK_MISSING diagnostic. Observations log only candidate count and targetListed boolean. No protocol, credentials or application deployment required. Existing receipt/custody and manual-provenance facts are unchanged.
 +
 +Container checks: focused13 and full provider111 scenarios pass, including native SPA projection, navigation clutter, foreign origin/account, stale/ambiguous IDs, wrong player, one Submit, journal/restart/multi-provider isolation and full disk; provider TypeScript compile and quality7096/baseline7096 pass. Initial RED failed at missing shared inventory behavior. Owner next-clip UAT remains pending; no send authorized in this repair.
++
++Navigation follow-up: the known transient Execution-context-destroyed read failure is retried at most twice,250ms apart, inside the DOM reader only. Permanent DOM failures and repeated interruptions remain closed errors. No Submit/upload retry. Two additional RED/GREEN scenarios cover recovery and exhaustion. Full provider regression count113.
 diff --git a/services/provider-delivery/src/vk-browser-adapter.ts b/services/provider-delivery/src/vk-browser-adapter.ts
 index f703f81c..ce9b9fa5 100644
 --- a/services/provider-delivery/src/vk-browser-adapter.ts
@@ -83,10 +85,10 @@ index f703f81c..ce9b9fa5 100644
                  attemptId: packet.binding.attemptId,
 diff --git a/services/provider-delivery/src/vk-clip-inventory.ts b/services/provider-delivery/src/vk-clip-inventory.ts
 new file mode 100644
-index 00000000..d1d51c6f
+index 00000000..1f07f006
 --- /dev/null
 +++ b/services/provider-delivery/src/vk-clip-inventory.ts
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,53 @@
 +import type {Page} from 'playwright';
 +import {extractNativeClipIds} from './vk-clip-readback';
 +/** Native community Clips collection, not an ordinary video or club feed route. */
@@ -127,10 +129,18 @@ index 00000000..d1d51c6f
 +}
 +/** Same inventory projection before and after submission; DOM errors never become empty inventories. */
 +export async function readNativeClipInventory(page:Page,ownerId:string):Promise<Set<string>> {
-+    let paths:string[];
-+    try{paths=await page.evaluate(clipInventoryDom,ownerId);}
-+    catch{throw Error('RPD_VK_CLIP_READBACK_DOM_FAILED');}
-+    return extractNativeClipIds([page.url(),...paths],ownerId);
++    for(let round=0;round<3;round++){
++        try{
++            const paths=await page.evaluate(clipInventoryDom,ownerId);
++            return extractNativeClipIds([page.url(),...paths],ownerId);
++        }catch(error:unknown){
++            const navigating=error instanceof Error&&/execution context was destroyed|cannot find context with specified id|navigation.*interrupted by another navigation/i.test(error.message);
++            if(!navigating||round===2)throw Error('RPD_VK_CLIP_READBACK_DOM_FAILED');
++            try{await page.waitForTimeout(250);}
++            catch{throw Error('RPD_VK_CLIP_READBACK_DOM_FAILED');}
++        }
++    }
++    throw Error('RPD_VK_CLIP_READBACK_DOM_FAILED');
 +}
 diff --git a/services/provider-delivery/src/vk-clip-readback.ts b/services/provider-delivery/src/vk-clip-readback.ts
 index 392a0ffe..14edc9cc 100644
@@ -183,7 +193,7 @@ index d2bd8043..05200735 100644
      if(!extractNativeClipIds([page.url()],accountId).has(objectId))throw Error('RPD_VK_CLIP_REDIRECT_UNCONFIRMED');
      remaining();
 diff --git a/tests/tdpd/vk-clip-readback.test.cjs b/tests/tdpd/vk-clip-readback.test.cjs
-index 397eceb9..dde63e71 100644
+index 397eceb9..dcb02ac1 100644
 --- a/tests/tdpd/vk-clip-readback.test.cjs
 +++ b/tests/tdpd/vk-clip-readback.test.cjs
 @@ -10,11 +10,12 @@ test('Foreign account/origin, feed wall, arbitrary tracking route and video are
@@ -202,7 +212,7 @@ index 397eceb9..dde63e71 100644
   const ctx={pages:()=>[page],async close(){closed++;}},adapter=new VkBrowserDeliveryAdapter(root);adapter.launchContext=async()=>{adapter.context=ctx;return ctx;};
   let receipt,error;
   try{receipt=await adapter.publishClip({binding:{provider:'vk',accountId:'-7654321',attemptId:81,generation:1,packageDigest:'a'.repeat(64)},payload:{videoUrl:'https://pub-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.r2.dev/fixture.mp4',text:'Fixture caption'}},{async beforeMutation(){mutation++;},async beforeSubmit(){submitIntent++;}},new AbortController().signal);}catch(e){error=e.message;}
-@@ -22,7 +23,22 @@ async function adapterScenario(mode){
+@@ -22,7 +23,32 @@ async function adapterScenario(mode){
   return{receipt,error,clicks,uploads,closed,navigations,mutation,submitIntent};
  }
  for(const mode of['current_url','interrupted'])test('Actual Clip adapter returns a routed native receipt after one Submit: '+mode,async()=>{
@@ -225,6 +235,16 @@ index 397eceb9..dde63e71 100644
 + const cards=[node({'class':'ShortVideoItem','data-video':'-7654321_43'}),node({'class':'VideoPlayer','data-video':'-7654321_44'}),node({'class':'ShortVideoItem','data-video':'-76543210_45'})];
 + global.document={querySelectorAll:s=>s==='a[href]'?links:cards};
 + try{assert.deepEqual(clipInventoryDom('-7654321'),['/clip-7654321_42','/clip-7654321_43']);}finally{if(prior===undefined)delete global.document;else global.document=prior;}
++});
++test('Native DOM navigation interruption retries only the read and returns no query secrets',async()=>{
++ const{readNativeClipInventory}=require('../../services/provider-delivery/src/vk-clip-inventory.ts');let reads=0,waits=0;
++ const page={url:()=> 'https://vk.com/clips-7654321',async evaluate(){if(++reads<3)throw Error('Execution context was destroyed, most likely because of a navigation');return['/clip-7654321_42'];},async waitForTimeout(ms){assert.equal(ms,250);waits++;}};
++ assert.deepEqual([...await readNativeClipInventory(page,'-7654321')],['clip-7654321_42']);assert.equal(reads,3);assert.equal(waits,2);
++});
++test('Repeated native navigation interruption remains a bounded closed error',async()=>{
++ const{readNativeClipInventory}=require('../../services/provider-delivery/src/vk-clip-inventory.ts');let reads=0;
++ const page={url:()=> 'https://vk.com/clips-7654321',async evaluate(){reads++;throw Error('Execution context was destroyed CANARY');},async waitForTimeout(){}};
++ await assert.rejects(readNativeClipInventory(page,'-7654321'),{message:'RPD_VK_CLIP_READBACK_DOM_FAILED'});assert.equal(reads,3);
 +});
 diff --git a/tests/tdpd/vk-publication-verification.test.cjs b/tests/tdpd/vk-publication-verification.test.cjs
 index 1212bb36..41db3e9f 100644
