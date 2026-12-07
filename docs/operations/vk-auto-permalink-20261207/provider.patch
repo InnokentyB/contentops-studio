@@ -1,0 +1,273 @@
+diff --git a/docs/operations/vk-auto-permalink-repair.md b/docs/operations/vk-auto-permalink-repair.md
+new file mode 100644
+index 00000000..abe012c0
+--- /dev/null
++++ b/docs/operations/vk-auto-permalink-repair.md
+@@ -0,0 +1,12 @@
++# Approved bounded repair: automatic VK Clip permalink
++
++Owner 2026-12-07 requested repair now, next actual clip later. Operator boundary: existing Planner → same registered adapter/session; one existing Submit, bounded readback only, no new send in this repair. No task-specific code, new auth, schema, profile, receipt/fact invention or Dzen behavior changes.
++
++LOCK: discover same-account native Clip identities from the native collection route and native Clip card/player DOM; ignore navigation clutter, ordinary video/wall links, foreign owners and origins. Only a unique newly observed candidate may proceed to independent native playable object verification before receipt. Missing/ambiguous/unreadable stays uncertain, no retry Submit. Preserve cleanup and existing deadlines.
++QAR: bounded DOM projection/output and existing request budget; no page content, attributes, stream URLs, cookies or tokens in logs; exactly one upload and Submit in synthetic adapter scenarios. Native collection path /clips<negative-owner-id>; DOM hydration polled within readback budget.
++ARCH: shared Clip inventory module plus adapter readback, reuse existing observeNativeClip object verifier. No alternate provider transport. Tests first, provider compile, focused/complete provider regressions and quality gate; reversible executor-only rollout preserving VK+Dzen mounts, backup and pinned prior image. Google Planner unchanged unless evidence requires otherwise.
++RISK: never infer a Clip from wall/video alone; multiple new candidates remain unresolved. Baseline uses the same inventory projection as post-submit. Existing unknown outcomes remain untouched. Engineering checks do not replace next-clip Owner UAT.
++
++New shared module services/provider-delivery/src/vk-clip-inventory.ts projects only bounded same-community native Clip paths from anchors and typed ShortVideo/Clip nodes. /clips<negative-owner> collection is shared by baseline and object observation. Readback requires a unique new identity and independent playable native object; unsupported/missing/ambiguous remains the compatible RPD_VK_CLIP_READBACK_MISSING diagnostic. Observations log only candidate count and targetListed boolean. No protocol, credentials or application deployment required. Existing receipt/custody and manual-provenance facts are unchanged.
++
++Container checks: focused13 and full provider111 scenarios pass, including native SPA projection, navigation clutter, foreign origin/account, stale/ambiguous IDs, wrong player, one Submit, journal/restart/multi-provider isolation and full disk; provider TypeScript compile and quality7096/baseline7096 pass. Initial RED failed at missing shared inventory behavior. Owner next-clip UAT remains pending; no send authorized in this repair.
+diff --git a/services/provider-delivery/src/vk-browser-adapter.ts b/services/provider-delivery/src/vk-browser-adapter.ts
+index f703f81c..ce9b9fa5 100644
+--- a/services/provider-delivery/src/vk-browser-adapter.ts
++++ b/services/provider-delivery/src/vk-browser-adapter.ts
+@@ -1,6 +1,7 @@
+ import type {DeliveryPhase} from './delivery-trace';
+ import {waitForClipReady} from './clip-processing';
+-import {extractNativeClipIds,isReadbackNavigationInterruption} from './vk-clip-readback';
++import {isReadbackNavigationInterruption} from './vk-clip-readback';
++import {nativeClipCollectionUrl,readNativeClipInventory} from './vk-clip-inventory';
+ import {downloadVkClip} from './vk-media-download';
+ import {mkdirSync, writeFileSync, unlinkSync} from 'node:fs';
+ import {join} from 'node:path';
+@@ -60,11 +61,7 @@ async function downloadBoundedImage(imageUrl: string, signal: AbortSignal): Prom
+ 
+ 
+ async function readLatestClipIds(page: Page, ownerId: string): Promise<Set<string>> {
+-    let hrefs:string[];
+-    try{hrefs = await page.locator('a[href]').evaluateAll(
+-        els => els.slice(0,512).map(el => el.getAttribute('href') ?? ''),
+-    );}catch{throw Error('RPD_VK_CLIP_READBACK_DOM_FAILED');}
+-    return extractNativeClipIds([page.url(),...hrefs],ownerId);
++    return readNativeClipInventory(page,ownerId);
+ }
+ 
+ async function readLatestWallPostIds(page: Page, ownerId: string): Promise<Set<string>> {
+@@ -236,8 +233,8 @@ export class VkBrowserDeliveryAdapter implements DeliveryAdapter {
+         hooks: {beforeMutation(): Promise<void>; beforeSubmit(): Promise<void>;phase?(phase:DeliveryPhase):void},
+         signal: AbortSignal,
+     ): Promise<DeliveryReceipt> {
+-        const {clubId, ownerId, url} = clubUrlFromAccountId(packet.binding.accountId);
+-        const clipsUrl = `https://vk.com/clips/club${clubId}`;
++        const {ownerId, url} = clubUrlFromAccountId(packet.binding.accountId);
++        const clipsUrl = nativeClipCollectionUrl(ownerId);
+         const videoUrl = typeof packet.payload.videoUrl === 'string' ? packet.payload.videoUrl.trim() : '';
+         if (!videoUrl) throw Error('RPD_VK_VIDEO_REQUIRED');
+         const caption = typeof packet.payload.text === 'string' ? packet.payload.text.trim() : '';
+@@ -325,19 +322,19 @@ export class VkBrowserDeliveryAdapter implements DeliveryAdapter {
+                 if (signal.aborted) throw Error('RPD_CANCELLED');
+                 await page.waitForTimeout(2000);
+                 const inlineIds = await readLatestClipIds(page, ownerId);
+-                for (const id of inlineIds) {
+-                    if (!beforeClipIds.has(id)) { publishedClipId = id; break; }
+-                }
+-                if (publishedClipId) break;
++                const inlineNew=[...inlineIds].filter(id=>!beforeClipIds.has(id));
++                if(inlineNew.length>1)throw Error('RPD_VK_CLIP_READBACK_MISSING');
++                if(inlineNew.length===1){publishedClipId=inlineNew[0];break;}
+                 try{await page.goto(clipsUrl, {waitUntil: 'domcontentloaded', timeout: 30000});}
+                 catch(error:unknown){if(signal.aborted)throw Error('RPD_CANCELLED');if(isReadbackNavigationInterruption(error))continue;if(error instanceof Error&&error.name==='TimeoutError')throw error;throw Error('RPD_VK_CLIP_READBACK_NAVIGATION_FAILED');}
+                 const afterIds = await readLatestClipIds(page, ownerId);
+-                for (const id of afterIds) {
+-                    if (!beforeClipIds.has(id)) { publishedClipId = id; break; }
+-                }
+-                if (publishedClipId) break;
++                const afterNew=[...afterIds].filter(id=>!beforeClipIds.has(id));
++                if(afterNew.length>1)throw Error('RPD_VK_CLIP_READBACK_MISSING');
++                if(afterNew.length===1){publishedClipId=afterNew[0];break;}
+             }
+             if (!publishedClipId) throw Error('RPD_VK_CLIP_READBACK_MISSING');
++            const sighting=await observeNativeClip(page,ownerId,`https://vk.com/${publishedClipId}`,Date.now()+20000,signal);
++            if(sighting?.objectId!==publishedClipId)throw Error('RPD_VK_CLIP_READBACK_MISSING');
+ 
+             const receipt: DeliveryReceipt = {
+                 attemptId: packet.binding.attemptId,
+diff --git a/services/provider-delivery/src/vk-clip-inventory.ts b/services/provider-delivery/src/vk-clip-inventory.ts
+new file mode 100644
+index 00000000..d1d51c6f
+--- /dev/null
++++ b/services/provider-delivery/src/vk-clip-inventory.ts
+@@ -0,0 +1,45 @@
++import type {Page} from 'playwright';
++import {extractNativeClipIds} from './vk-clip-readback';
++/** Native community Clips collection, not an ordinary video or club feed route. */
++export function nativeClipCollectionUrl(ownerId:string):string {
++    if(!/^-[1-9]\d{0,18}$/.test(ownerId))throw Error('RPD_VK_ACCOUNT_INVALID');
++    return `https://vk.com/clips${ownerId}`;
++}
++/** Browser-only bounded identity projection. No raw DOM, query/stream secrets or ordinary video IDs escape. */
++export function clipInventoryDom(ownerId:string):string[] {
++    if(!/^-[1-9]\d{0,18}$/.test(ownerId))return [];
++    const ids=new Set<string>();
++    const add=(raw:string):void=>{
++        const m=/^clip(-[1-9]\d*)_([1-9]\d*)(?:\/|$)/.exec(raw);
++        if(m&&m[1]===ownerId&&ids.size<128)ids.add(`/clip${m[1]}_${m[2]}`);
++    };
++    for(const node of Array.from(document.querySelectorAll('a[href]')).slice(0,8192)){
++        const raw=node.getAttribute('href');
++        if(!raw||raw.length>4096||!URL.canParse(raw,'https://vk.com'))continue;
++        const u=new URL(raw,'https://vk.com');
++        if(u.protocol!=='https:'||u.username||u.password||u.port||!['vk.com','vk.ru','www.vk.com','www.vk.ru'].includes(u.hostname))continue;
++        add(u.pathname.slice(1));
++        if(/^\/clips(?:-\d+|\/[^?]*)?$/.test(u.pathname))add(u.searchParams.get('z')??'');
++    }
++    for(const node of Array.from(document.querySelectorAll('[data-clip-id], [data-short-video-id], [class*="ShortVideo"], [class*="short_video"], [class*="ClipPlayer"]')).slice(0,1024)){
++        const typed=node.getAttribute('data-clip-id')??node.getAttribute('data-short-video-id');
++        if(typed){
++            add(typed.startsWith('clip')?typed:`clip${typed}`);
++            if(/^[1-9]\d*$/.test(typed)&&node.getAttribute('data-owner-id')===ownerId)add(`clip${ownerId}_${typed}`);
++        }
++        if(!/(?:^|\s)(?:ShortVideo[\w-]*|short_video[\w-]*|ClipPlayer[\w-]*)(?:\s|$)/.test(node.getAttribute('class')??''))continue;
++        for(const name of ['data-video','data-video-id','data-full-id','id']){
++            const value=node.getAttribute(name)??'';
++            const m=/^(?:video_player_|short_video_|short_video_player_|clip_|clip_player_|video|clip)?(-[1-9]\d*_[1-9]\d*)$/.exec(value);
++            if(m)add(`clip${m[1]}`);
++        }
++    }
++    return [...ids];
++}
++/** Same inventory projection before and after submission; DOM errors never become empty inventories. */
++export async function readNativeClipInventory(page:Page,ownerId:string):Promise<Set<string>> {
++    let paths:string[];
++    try{paths=await page.evaluate(clipInventoryDom,ownerId);}
++    catch{throw Error('RPD_VK_CLIP_READBACK_DOM_FAILED');}
++    return extractNativeClipIds([page.url(),...paths],ownerId);
++}
+diff --git a/services/provider-delivery/src/vk-clip-readback.ts b/services/provider-delivery/src/vk-clip-readback.ts
+index 392a0ffe..14edc9cc 100644
+--- a/services/provider-delivery/src/vk-clip-readback.ts
++++ b/services/provider-delivery/src/vk-clip-readback.ts
+@@ -7,7 +7,7 @@ export function extractNativeClipIds(hrefs:readonly string[],ownerId:string):Set
+         const url=new URL(href,'https://vk.com');
+         if(url.protocol!=='https:'||url.username||url.password||url.port||!['vk.com','vk.ru','www.vk.com','www.vk.ru'].includes(url.hostname))continue;
+         const values=[url.pathname.slice(1)];
+-        if(/^\/clips(?:\/|$)/.test(url.pathname))values.push(url.searchParams.get('z')??'');
++        if(/^\/clips(?:-\d+|\/[^?]*)?$/.test(url.pathname))values.push(url.searchParams.get('z')??'');
+         for(const value of values){const match=/^clip(-[1-9]\d*)_([1-9]\d*)(?:\/|$)/.exec(value);if(match&&match[1]===ownerId)ids.add(`clip${match[1]}_${match[2]}`);}
+     }
+     return ids;
+diff --git a/services/provider-delivery/src/vk-native-observation.ts b/services/provider-delivery/src/vk-native-observation.ts
+index d2bd8043..05200735 100644
+--- a/services/provider-delivery/src/vk-native-observation.ts
++++ b/services/provider-delivery/src/vk-native-observation.ts
+@@ -4,6 +4,7 @@ import type {NativeClipSighting} from './vk-publication-verification';
+ import type {NativeObservationCode} from './vk-native-diagnostics';
+ import {NativeReadinessError,type NativeReadiness} from './vk-native-diagnostics';
+ import {directClipDomEvidence} from './vk-direct-clip-identity';
++import {nativeClipCollectionUrl,readNativeClipInventory} from './vk-clip-inventory';
+ /** Closed, community-bound URL projection; wall identity is never treated as Clip identity. */
+ export function nativeObservationTarget(raw:string,accountId:string):string {
+     if(!/^-[1-9]\d{0,18}$/.test(accountId)||!URL.canParse(raw))throw Error('RPD_INVALID');
+@@ -48,18 +49,20 @@ export async function observeNativeClip(page:Page,accountId:string,target:string
+     }
+     if(candidates.size!==1)throw Error('RPD_VK_CLIP_ATTACHMENT_UNCONFIRMED');
+     const objectId=[...candidates][0],publicUrl=`https://vk.com/${objectId}`;
+-    await visit(`https://vk.com/clips/club${accountId.slice(1)}`);
+-    let listed=true;
++    await visit(nativeClipCollectionUrl(accountId));
++    let listed=true,inventoryCount=0;
+     try{
+         await poll(async()=>{
+-            const hrefs=await page.locator('a[href]').evaluateAll(els=>els.slice(0,512).map(el=>el.getAttribute('href')??''));
+-            return extractNativeClipIds(hrefs,accountId).has(objectId);
++            const ids=await readNativeClipInventory(page,accountId);
++            inventoryCount=ids.size;
++            return ids.has(objectId);
+         },'RPD_VK_CLIP_LISTING_UNCONFIRMED');
+     }catch(error:unknown){
+         if(!(error instanceof Error)||error.message!=='RPD_VK_CLIP_LISTING_UNCONFIRMED')throw error;
+         // A bounded collection is not exhaustive; inspect the exact native object instead.
+         listed=false;
+     }
++    console.info(JSON.stringify({version:1,component:'vk_clip_readback',event:'native_inventory',count:inventoryCount,targetListed:listed}));
+     await visit(publicUrl);
+     if(!extractNativeClipIds([page.url()],accountId).has(objectId))throw Error('RPD_VK_CLIP_REDIRECT_UNCONFIRMED');
+     remaining();
+diff --git a/tests/tdpd/vk-clip-readback.test.cjs b/tests/tdpd/vk-clip-readback.test.cjs
+index 397eceb9..dde63e71 100644
+--- a/tests/tdpd/vk-clip-readback.test.cjs
++++ b/tests/tdpd/vk-clip-readback.test.cjs
+@@ -10,11 +10,12 @@ test('Foreign account/origin, feed wall, arbitrary tracking route and video are
+ async function adapterScenario(mode){
+  const fs=require('node:fs'),root=fs.mkdtempSync('/tmp/clip-readback-'),priorFetch=global.fetch,priorHosts=process.env.RPD_MEDIA_ALLOWED_HOSTS;
+  process.env.RPD_MEDIA_ALLOWED_HOSTS='pub-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.r2.dev';const bytes=Buffer.alloc(32);bytes.write('ftyp',4);global.fetch=async()=>new Response(bytes,{headers:{'content-type':'video/mp4'}});
+- const{VkBrowserDeliveryAdapter}=require('../../services/provider-delivery/src/vk-browser-adapter.ts');let submitted=false,currentUrl='https://vk.com/clips/club7654321',clicks=0,uploads=0,closed=0,navigations=0,mutation=0,submitIntent=0;
++ const{VkBrowserDeliveryAdapter}=require('../../services/provider-delivery/src/vk-browser-adapter.ts');let submitted=false,currentUrl='https://vk.com/clips/club7654321',clicks=0,uploads=0,closed=0,navigations=0,mutation=0,submitIntent=0,inventoryReads=0;
+  const control={first(){return this;},async waitFor(){},async isVisible(){return false;},async isEnabled(){return true;},async click(){},async fill(){},async innerText(){return'VK';},async setInputFiles(){uploads++;},async evaluateAll(fn){if((mode==='dom_failure'&&submitted)||mode==='before_dom_failure')throw Error('SYNTHETIC_DOM_SECRET');return fn(submitted?[]:[{getAttribute:()=>'/clip-7654321_7'}]);}};
+  const caption={...control,async isVisible(){return true;}};
+- const page={url:()=>currentUrl,locator:()=>control,getByPlaceholder:()=>caption,getByRole:(_role,options)=>String(options.name).includes('опубликовать')?{...control,async click(){submitted=true;clicks++;if(mode==='current_url')currentUrl='https://vk.com/clips?z=clip-7654321_42%2FCANARY_PRIVATE';}}:control,
+-  async waitForTimeout(){},async goto(url){currentUrl=url;if(submitted){navigations++;if(mode==='fatal')throw Error('SYNTHETIC_FATAL');currentUrl='https://vk.com/clips?z=clip-7654321_42%2FCANARY_PRIVATE';if(mode==='interrupted')throw Error('page.goto: net::ERR_ABORTED; navigation interrupted by another navigation');}}};
++ const page={url:()=>currentUrl,locator:selector=>selector==='video'?{...control,async isVisible(){return true;},async evaluate(){return true;}}:control,getByPlaceholder:()=>caption,getByRole:(_role,options)=>String(options.name).includes('опубликовать')?{...control,async click(){submitted=true;clicks++;if(mode==='current_url')currentUrl='https://vk.com/clips?z=clip-7654321_42%2FCANARY_PRIVATE';}}:control,
++  async evaluate(fn){if(fn.name==='clipInventoryDom'){inventoryReads++;if(mode==='wrong_player'&&inventoryReads>2)return [];}if(fn.name!=='clipInventoryDom')return{headMatches:false,clipPlayerMatches:mode!=='wrong_player',playerMatches:true,playable:true,unavailable:false};if((mode==='dom_failure'&&submitted)||mode==='before_dom_failure')throw Error('SYNTHETIC_DOM_SECRET');if(!submitted||mode==='stale')return['/clip-7654321_7'];if(mode==='ambiguous')return['/clip-7654321_42','/clip-7654321_43'];if(['spa','wrong_player'].includes(mode))return['/clip-7654321_7','/clip-7654321_42'];return[];},
++  async waitForTimeout(){},async goto(url){currentUrl=url;if(submitted){navigations++;if(mode==='fatal')throw Error('SYNTHETIC_FATAL');if(!['spa','ambiguous','stale','wrong_player'].includes(mode))currentUrl='https://vk.com/clips?z=clip-7654321_42%2FCANARY_PRIVATE';if(mode==='interrupted'&&navigations===1)throw Error('page.goto: net::ERR_ABORTED; navigation interrupted by another navigation');}}};
+  const ctx={pages:()=>[page],async close(){closed++;}},adapter=new VkBrowserDeliveryAdapter(root);adapter.launchContext=async()=>{adapter.context=ctx;return ctx;};
+  let receipt,error;
+  try{receipt=await adapter.publishClip({binding:{provider:'vk',accountId:'-7654321',attemptId:81,generation:1,packageDigest:'a'.repeat(64)},payload:{videoUrl:'https://pub-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.r2.dev/fixture.mp4',text:'Fixture caption'}},{async beforeMutation(){mutation++;},async beforeSubmit(){submitIntent++;}},new AbortController().signal);}catch(e){error=e.message;}
+@@ -22,7 +23,22 @@ async function adapterScenario(mode){
+  return{receipt,error,clicks,uploads,closed,navigations,mutation,submitIntent};
+ }
+ for(const mode of['current_url','interrupted'])test('Actual Clip adapter returns a routed native receipt after one Submit: '+mode,async()=>{
+- const r=await adapterScenario(mode);assert.equal(r.error,undefined);assert.equal(r.receipt.objectId,'clip-7654321_42');assert.equal(r.receipt.publicUrl,'https://vk.com/clip-7654321_42');assert.equal(r.clicks,1);assert.equal(r.uploads,1);assert.equal(r.mutation,1);assert.equal(r.submitIntent,1);assert.equal(r.closed,1);assert.ok(r.navigations<=1);
++ const r=await adapterScenario(mode);assert.equal(r.error,undefined);assert.equal(r.receipt.objectId,'clip-7654321_42');assert.equal(r.receipt.publicUrl,'https://vk.com/clip-7654321_42');assert.equal(r.clicks,1);assert.equal(r.uploads,1);assert.equal(r.mutation,1);assert.equal(r.submitIntent,1);assert.equal(r.closed,1);assert.ok(r.navigations<=4);
+ });
+ test('Unexpected readback failure keeps a closed cause, never retries Submit or claims a receipt',async()=>{const r=await adapterScenario('fatal');assert.equal(r.error,'RPD_VK_CLIP_READBACK_NAVIGATION_FAILED');assert.equal(r.receipt,undefined);assert.equal(r.clicks,1);assert.equal(r.uploads,1);assert.equal(r.closed,1);});
+ for(const mode of['dom_failure','before_dom_failure'])test('DOM failure stays distinct from empty inventory: '+mode,async()=>{const r=await adapterScenario(mode);assert.equal(r.error,'RPD_VK_CLIP_READBACK_DOM_FAILED');assert.equal(r.receipt,undefined);assert.equal(r.clicks,mode==='before_dom_failure'?0:1);assert.equal(r.uploads,r.clicks);assert.equal(r.closed,1);});
++test('SPA-only identity reaches a receipt after native playable object verification and exactly one Submit',async()=>{const r=await adapterScenario('spa');assert.equal(r.error,undefined);assert.equal(r.receipt.objectId,'clip-7654321_42');assert.equal(r.clicks,1);assert.equal(r.uploads,1);assert.equal(r.closed,1);});
++for(const mode of['ambiguous','stale','wrong_player'])test('No receipt and no second Submit for '+mode,async()=>{const r=await adapterScenario(mode);assert.equal(r.receipt,undefined);assert.ok(r.error.startsWith('RPD_VK_CLIP_'));assert.equal(r.clicks,1);assert.equal(r.uploads,1);assert.equal(r.closed,1);});
++test('Native community collection and routed Clip URL use the same canonical owner path',()=>{
++ const{nativeClipCollectionUrl}=require('../../services/provider-delivery/src/vk-clip-inventory.ts');
++ assert.equal(nativeClipCollectionUrl('-7654321'),'https://vk.com/clips-7654321');
++ assert.deepEqual([...extractNativeClipIds(['/clips-7654321?z=clip-7654321_42%2Fsecret'],'-7654321')],['clip-7654321_42']);
++});
++test('Clip discovery survives navigation clutter and reads native ShortVideo identity without promoting ordinary video',()=>{
++ const{clipInventoryDom}=require('../../services/provider-delivery/src/vk-clip-inventory.ts');
++ const prior=global.document;const node=attrs=>({getAttribute:k=>attrs[k]??null});
++ const links=[...Array.from({length:600},()=>node({href:'/feed'})),node({href:'/clip-7654321_42'}),node({href:'https://foreign.invalid/clip-7654321_99'})];
++ const cards=[node({'class':'ShortVideoItem','data-video':'-7654321_43'}),node({'class':'VideoPlayer','data-video':'-7654321_44'}),node({'class':'ShortVideoItem','data-video':'-76543210_45'})];
++ global.document={querySelectorAll:s=>s==='a[href]'?links:cards};
++ try{assert.deepEqual(clipInventoryDom('-7654321'),['/clip-7654321_42','/clip-7654321_43']);}finally{if(prior===undefined)delete global.document;else global.document=prior;}
++});
+diff --git a/tests/tdpd/vk-publication-verification.test.cjs b/tests/tdpd/vk-publication-verification.test.cjs
+index 1212bb36..41db3e9f 100644
+--- a/tests/tdpd/vk-publication-verification.test.cjs
++++ b/tests/tdpd/vk-publication-verification.test.cjs
+@@ -13,20 +13,20 @@ test('native identity must match original retained upload identity exactly',asyn
+ test('exact native readback returns original-bound receipt without a send or custody rewrite',async t=>{const j=fixture(t,{accountId:scope.accountId,objectId:'clip-987_9'});const {verifySubmittedClip}=require('/opt/planner/rpd-dist/vk-publication-verification.js');const before=j.read(binding);const result=await verifySubmittedClip(j,binding,deliveryTraceId(binding),async()=>({objectId:'clip-987_9',publicUrl:'https://vk.com/clip-987_9'}));assert.equal(result.state,'VERIFIED');assert.equal(result.timestampBasis,'confirmation_time');assert.equal(checkedReceipt(result.receipt,binding).objectId,'clip-987_9');assert.deepEqual(j.read(binding),before);});
+ test('native target rejects foreign origins, account, secrets and wall-to-clip synthesis',()=>{const {nativeObservationTarget}=require('/opt/planner/rpd-dist/vk-native-observation.js');assert.equal(nativeObservationTarget('https://vk.ru/wall-987_9','-987'),'https://vk.com/wall-987_9');for(const url of ['https://evil.invalid/clip-987_9','https://vk.com/clip-988_9','https://vk.com/clip-987_9?token=CANARY','https://user:CANARY@vk.com/clip-987_9'])assert.throws(()=>nativeObservationTarget(url,'-987'));});
+ test('unauthorized, changed original scope and busy verification cannot enter native reads',async t=>{const Fastify=require('fastify');const {createHash}=require('node:crypto');const {registerVkVerificationRoute}=require('/opt/planner/rpd-dist/vk-verification-route.js');const j=fixture(t),app=Fastify();t.after(()=>app.close());let reads=0,busy=false;const token='synthetic-bearer';registerVkVerificationRoute(app,'',{scope,authTokenSha256:createHash('sha256').update(token).digest('hex'),journal:j,async withBrowser(fn){if(busy)throw Error('RPD_BROWSER_BUSY');return fn();},async observe(){reads++;return{objectId:'clip-987_9',publicUrl:'https://vk.com/clip-987_9'};},async stop(){}});const request={method:'POST',url:'/verify-publication',payload:{binding,traceId:deliveryTraceId(binding),claimedPublicUrl:'https://vk.ru/wall-987_7'}};assert.equal((await app.inject(request)).statusCode,401);const headers={authorization:`Bearer ${token}`};assert.equal((await app.inject({...request,headers,payload:{...request.payload,binding:{...binding,revision:3}}})).statusCode,409);busy=true;assert.equal((await app.inject({...request,headers})).statusCode,409);assert.equal(reads,0);busy=false;const response=await app.inject({...request,headers});assert.equal(response.statusCode,200);assert.equal(response.json().state,'NEEDS_OWNER_ATTESTATION');assert.equal(response.json().receipt,undefined);assert.equal(response.body.includes(token),false);assert.equal(reads,1);assert.equal(j.read(binding).state,'uncertain');});
+-test('native observer requires community listing plus playable exact Clip, never a wall ID alone',async()=>{const {observeNativeClip}=require('/opt/planner/rpd-dist/vk-native-observation.js');let current='',listed=true,playable=true;const urls=[];const locator={first(){return this;},locator(){return this;},async innerText(){return 'native fixture';},async isVisible(){return true;},async evaluateAll(){return listed?['/clip-987_9']:[];},async evaluate(){return playable;}};const page={async goto(url){current=url;urls.push(url);},url(){return current;},async evaluate(){return{headMatches:false,playerMatches:false,playable:false,unavailable:false};},async waitForTimeout(){},locator(selector){if(selector==='input[type="password"]')return{first(){return this;},async isVisible(){return false;}};return locator;}};const run=()=>observeNativeClip(page,'-987','https://vk.ru/wall-987_7',Date.now()+45000,new AbortController().signal);assert.equal((await run()).objectId,'clip-987_9');assert.ok(urls.includes('https://vk.com/clips/club987'));listed=false;await assert.rejects(run(),/RPD_VK_CLIP_ATTACHMENT_UNCONFIRMED/);listed=true;playable=false;await assert.rejects(run(),/RPD_VK_CLIP_METADATA_UNCONFIRMED/);});
++test('native observer requires community listing plus playable exact Clip, never a wall ID alone',async()=>{const {observeNativeClip}=require('/opt/planner/rpd-dist/vk-native-observation.js');let current='',listed=true,playable=true;const urls=[];const locator={first(){return this;},locator(){return this;},async innerText(){return 'native fixture';},async isVisible(){return true;},async evaluateAll(){return listed?['/clip-987_9']:[];},async evaluate(){return playable;}};const page={async goto(url){current=url;urls.push(url);},url(){return current;},async evaluate(fn){if(fn.name==='clipInventoryDom')return locator.evaluateAll();return{headMatches:false,playerMatches:false,playable:false,unavailable:false};},async waitForTimeout(){},locator(selector){if(selector==='input[type="password"]')return{first(){return this;},async isVisible(){return false;}};return locator;}};const run=()=>observeNativeClip(page,'-987','https://vk.ru/wall-987_7',Date.now()+45000,new AbortController().signal);assert.equal((await run()).objectId,'clip-987_9');assert.ok(urls.includes('https://vk.com/clips-987'));listed=false;await assert.rejects(run(),/RPD_VK_CLIP_ATTACHMENT_UNCONFIRMED/);listed=true;playable=false;await assert.rejects(run(),/RPD_VK_CLIP_METADATA_UNCONFIRMED/);});
+ test('cleanup failure quarantines before releasing browser mutex and never returns verified response',async t=>{const Fastify=require('fastify');const {createHash}=require('node:crypto');const {registerVkVerificationRoute}=require('/opt/planner/rpd-dist/vk-verification-route.js');const j=fixture(t,{accountId:scope.accountId,objectId:'clip-987_9'}),app=Fastify();t.after(()=>app.close());const token='synthetic-bearer';registerVkVerificationRoute(app,'',{scope,authTokenSha256:createHash('sha256').update(token).digest('hex'),journal:j,async withBrowser(fn){try{return await fn();}finally{assert.equal(j.quarantined(),true);}},async observe(){return{objectId:'clip-987_9',publicUrl:'https://vk.com/clip-987_9'};},async stop(){throw Error('CANARY_CLEANUP_SECRET');}});const r=await app.inject({method:'POST',url:'/verify-publication',headers:{authorization:`Bearer ${token}`},payload:{binding,traceId:deliveryTraceId(binding)}});assert.equal(r.statusCode,409);assert.equal(j.quarantined(),true);assert.equal(r.json().receipt,undefined);assert.equal(r.body.includes('CANARY'),false);assert.equal(j.read(binding).state,'uncertain');});
+ 
+ test('native readonly observer waits for asynchronous listing and video metadata without clicks or writes',async()=>{
+  const{observeNativeClip}=require('/opt/planner/rpd-dist/vk-native-observation.js');let current='',listingReads=0,videoReads=0,waits=0;
+  const locator={first(){return this;},async innerText(){return 'native fixture';},async isVisible(){return true;},async evaluateAll(){listingReads++;return listingReads>=3?['/clip-987_9']:[];},async evaluate(){videoReads++;return videoReads>=3;}};
+- const page={async goto(url){current=url;},url(){return current;},async evaluate(){return{headMatches:false,playerMatches:false,playable:false,unavailable:false};},async waitForTimeout(){waits++;},locator(selector){return selector==='input[type="password"]'?{first(){return this;},async isVisible(){return false;}}:locator;}};
++ const page={async goto(url){current=url;},url(){return current;},async evaluate(fn){if(fn.name==='clipInventoryDom')return locator.evaluateAll();return{headMatches:false,playerMatches:false,playable:false,unavailable:false};},async waitForTimeout(){waits++;},locator(selector){return selector==='input[type="password"]'?{first(){return this;},async isVisible(){return false;}}:locator;}};
+  const r=await observeNativeClip(page,'-987','https://vk.ru/clip-987_9',Date.now()+45000,new AbortController().signal);
+  assert.equal(r?.objectId,'clip-987_9');assert.ok(waits>=4);assert.ok(listingReads<=10&&videoReads<=10);
+ });
+ test('unobserved bounded listing returns a closed actionable reason instead of opaque null',async()=>{
+  const{observeNativeClip}=require('/opt/planner/rpd-dist/vk-native-observation.js');let current='';
+  const locator={first(){return this;},async innerText(){return 'CANARY_PRIVATE_DOM';},async isVisible(){return true;},async evaluateAll(){return[];}};
+- const page={async goto(url){current=url;},url(){return current;},async evaluate(){return{headMatches:false,playerMatches:false,playable:false,unavailable:false};},async waitForTimeout(){},locator(selector){return selector==='input[type="password"]'?{first(){return this;},async isVisible(){return false;}}:locator;}};
++ const page={async goto(url){current=url;},url(){return current;},async evaluate(fn){if(fn.name==='clipInventoryDom')return locator.evaluateAll();return{headMatches:false,playerMatches:false,playable:false,unavailable:false};},async waitForTimeout(){},locator(selector){return selector==='input[type="password"]'?{first(){return this;},async isVisible(){return false;}}:locator;}};
+  await assert.rejects(observeNativeClip(page,'-987','https://vk.ru/clip-987_9',Date.now()+45000,new AbortController().signal),error=>error.message==='RPD_VK_CLIP_LISTING_UNCONFIRMED'&&!error.message.includes('CANARY'));
+ });
+ 
+@@ -59,7 +59,7 @@ test('direct native Clip evidence requires exact head, embed and playable player
+ test('unlisted direct Clip uses matching native player evidence without a second publication or a new candidate',async()=>{
+  const{observeNativeClip}=require('/opt/planner/rpd-dist/vk-native-observation.js');let current='',probes=0;const visits=[];
+  const loc={first(){return this;},async innerText(){return'Fixture';},async isVisible(){return true;},async evaluateAll(){return[];}};
+- const page={async goto(url){current=url;visits.push(url);},url(){return current;},async waitForTimeout(){},async evaluate(){probes++;return{headMatches:true,playerMatches:true,playable:probes>=2,unavailable:false};},locator(selector){return selector==='input[type="password"]'?{first(){return this;},async isVisible(){return false;}}:loc;}};
++ const page={async goto(url){current=url;visits.push(url);},url(){return current;},async waitForTimeout(){},async evaluate(fn){if(fn.name==='clipInventoryDom')return [];probes++;return{headMatches:true,playerMatches:true,playable:probes>=2,unavailable:false};},locator(selector){return selector==='input[type="password"]'?{first(){return this;},async isVisible(){return false;}}:loc;}};
+  const result=await observeNativeClip(page,'-987','https://vk.ru/clip-987_9',Date.now()+45000,new AbortController().signal);
+  assert.equal(result.objectId,'clip-987_9');assert.equal(visits.length,3);assert.ok(probes>=2);
+ });
+@@ -86,6 +86,6 @@ test('native SPA Clip view is bound to the exact visible playable player without
+ test('unlisted SPA exact Clip player confirms observation without head/embed metadata and without Submit',async()=>{
+  const{observeNativeClip}=require('/opt/planner/rpd-dist/vk-native-observation.js');let current='';const visits=[];
+  const loc={first(){return this;},async innerText(){return'Fixture';},async isVisible(){return true;},async evaluateAll(){return[];}};
+- const page={async goto(url){current=url;visits.push(url);},url(){return current;},async waitForTimeout(){},async evaluate(){return{headMatches:false,clipPlayerMatches:true,headPresent:false,canonicalMatches:false,embedPresent:false,embedMatches:false,videoPresent:true,playerMatches:true,playable:true,unavailable:false};},locator(selector){return selector==='input[type="password"]'?{first(){return this;},async isVisible(){return false;}}:loc;}};
++ const page={async goto(url){current=url;visits.push(url);},url(){return current;},async waitForTimeout(){},async evaluate(fn){if(fn.name==='clipInventoryDom')return [];return{headMatches:false,clipPlayerMatches:true,headPresent:false,canonicalMatches:false,embedPresent:false,embedMatches:false,videoPresent:true,playerMatches:true,playable:true,unavailable:false};},locator(selector){return selector==='input[type="password"]'?{first(){return this;},async isVisible(){return false;}}:loc;}};
+  const r=await observeNativeClip(page,'-987','https://vk.ru/clip-987_9',Date.now()+45000,new AbortController().signal);assert.equal(r.objectId,'clip-987_9');assert.equal(visits.length,3);
+ });
