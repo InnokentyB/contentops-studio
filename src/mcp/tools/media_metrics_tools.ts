@@ -9,6 +9,7 @@ import prisma from '../../db';
 import { registerDzenInboundTools } from './dzen_inbound_tools';
 import { asToolResult, INTERNAL_MUTATION_ANNOTATIONS } from './common';
 import {VisualReviewOutcome} from '../../services/visual_reassessment_binding';
+import {registerVkMetricsTools} from './vk_metrics_tools';
 
 /**
  * Registers media, art direction, metrics, and Dzen engagement tools on the given MCP server.
@@ -16,6 +17,7 @@ import {VisualReviewOutcome} from '../../services/visual_reassessment_binding';
  * @param server - MCP server instance.
  */
 export function registerMediaMetricsTools(server: McpServer): void {
+    registerVkMetricsTools(server);
     registerDzenInboundTools(server);
     server.registerTool('ba_generate_image_asset', {
         description: 'Register a generated image candidate only after the weekly plan and current text revision are accepted and an active GENERATE art-direction decision exists. Requires the stored image URL and alt text; the asset remains blocked until visual review.',

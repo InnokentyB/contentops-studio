@@ -74,8 +74,8 @@ export interface UnifiedPublicationDeps {
         state: 'RECONCILED_ABSENT'; retryAllowed: true; remoteResolved: true;
         previousState: string | null; ownerReleaseRequired: true;
     }>;
-    reconcileVerifiedRemote?(task:UnifiedTaskRecord,traceId:string,claimedPublicUrl:string|undefined,actorId:string):Promise<{
-        state:'VERIFIED'|'NEEDS_OWNER_ATTESTATION'|'IDENTITY_UNCONFIRMED';retryAllowed:false;factId?:number;permalink?:string;
+    reconcileVerifiedRemote?(task:UnifiedTaskRecord,traceId:string,claimedPublicUrl:string|undefined,actorId:string,ownerAttestationReference?:string):Promise<{
+        state:'VERIFIED'|'OWNER_ATTESTED_VERIFIED'|'NEEDS_OWNER_ATTESTATION'|'IDENTITY_UNCONFIRMED';retryAllowed:false;factId?:number;permalink?:string;confirmationMode?:'reconciled'|'manual';
     }>;
 }
 
@@ -227,7 +227,7 @@ export async function reconcilePublication(
     if(args.verifyExisting){
         if(task.publication_fact?.outcome==='published')return{state:'ALREADY_PUBLISHED' as const,retryAllowed:false,factId:task.publication_fact.id,permalink:task.publication_fact.permalink};
         if(!args.traceId||!deps.reconcileVerifiedRemote)throw Error('[VK_VERIFICATION_UNAVAILABLE]');
-        return deps.reconcileVerifiedRemote(task,args.traceId,args.confirmedPermalink,owner.actorId);
+        return deps.reconcileVerifiedRemote(task,args.traceId,args.confirmedPermalink,owner.actorId,args.ownerAttestationReference);
     }
     if (task.publication_fact?.outcome === 'published' || task.published_link) {
         return { state: 'ALREADY_PUBLISHED' as const, retryAllowed: false, permalink: task.publication_fact?.permalink ?? task.published_link };

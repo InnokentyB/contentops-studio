@@ -48,9 +48,13 @@ export const reconcilePublicationInput = z.object({
     confirmedAbsent: z.boolean().optional(),
     verifyExisting: z.boolean().optional(),
     traceId: z.string().regex(/^[a-f0-9]{32}$/).optional(),
+    ownerAttestationReference: z.string().trim().min(10).max(1000)
+        .refine((v) => !/(?:bearer\s+|ghp_|github_pat_|sk-|cookie:|authorization:)/i.test(v), 'Unsafe token-like material')
+        .optional(),
 }).strict().refine((v) => !(v.confirmedPermalink && v.confirmedAbsent), 'Provide either confirmedPermalink or confirmedAbsent, not both')
     .refine(v=>!v.verifyExisting||(Boolean(v.traceId)&&!v.confirmedAbsent),'Verification requires the original trace and cannot reset absence')
-    .refine(v=>v.verifyExisting||v.traceId===undefined,'Trace requires verification');
+    .refine(v=>v.verifyExisting||v.traceId===undefined,'Trace requires verification')
+    .refine(v=>!v.ownerAttestationReference||(Boolean(v.verifyExisting)&&Boolean(v.traceId)&&Boolean(v.confirmedPermalink)&&!v.confirmedAbsent),'Owner attestation requires verifyExisting, traceId, and confirmedPermalink');
 
 export interface PublicationPackageIdentity {
     projectId: number;

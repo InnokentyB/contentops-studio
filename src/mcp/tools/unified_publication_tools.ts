@@ -61,7 +61,7 @@ export function registerUnifiedPublicationTools(
     }, async (args) => wrap(async () => publishPublication(args, principal, await getDeps())));
 
     server.registerTool('ba_reconcile_publication', {
-        description: 'Inspect/reconcile without resend. Owner confirmedAbsent=true completes registered VK absence reconciliation and returns the unchanged package for a fresh owner release only after protected recovery; it never sends. For an original uncertain VK Clip use verifyExisting=true and original traceId; optional confirmedPermalink is only an observation hint. A real fact is written only on an exact retained original upload identity match; otherwise retryAllowed=false and no fact. Never combine verification with confirmedAbsent.',
+        description: 'Inspect/reconcile without resend. Owner confirmedAbsent=true completes registered VK absence reconciliation and returns the unchanged package for a fresh owner release only after protected recovery; it never sends. For an original uncertain VK Clip use verifyExisting=true and original traceId; optional confirmedPermalink is an observation hint, and ownerAttestationReference records a canonical manual fact only when the registered adapter freshly observes that exact Clip URL. Never combine verification with confirmedAbsent.',
         annotations: {...INTERNAL_MUTATION_ANNOTATIONS,openWorldHint:true},
         inputSchema: reconcilePublicationInput,
     }, async (args) => wrap(async () => reconcilePublication(args, principal, await getDeps())));

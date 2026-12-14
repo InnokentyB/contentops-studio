@@ -416,7 +416,7 @@ export function isToolAllowedForProfile(profile: McpCapabilityProfile, toolName:
     if (profile === 'editor') return EDITOR_TOOLS.has(toolName);
     if (profile === 'art_director') return ART_DIRECTOR_TOOLS.has(toolName);
     if (profile === 'publisher') return toolName === 'ba_preview_publication_task' || PUBLISHER_TOOLS.has(toolName) || BROWSER_PUBLICATION_TOOLS.has(toolName) || X_NATIVE_CONTROL_TOOLS.has(toolName);
-    if (profile === 'growth_analyst') return GROWTH_ANALYST_TOOLS.has(toolName);
+    if (profile === 'growth_analyst') return toolName === 'ba_collect_vk_clip_metrics' || GROWTH_ANALYST_TOOLS.has(toolName);
     if (profile === 'strategist') return STRATEGIST_TOOLS.has(toolName);
     if (profile === 'organization_researcher') return ORGANIZATION_RESEARCHER_TOOLS.has(toolName);
     return PLANNER_TOOLS.has(toolName);

@@ -160,9 +160,9 @@ function createDeps(client: Prisma.TransactionClient | typeof prisma): UnifiedPu
         async recoverRemoteAbsence(task,actorId) {
             return recoverAbsentVkPublication({projectId:task.project_id,taskId:task.id,actorId},vkAbsenceRecoveryDependencies(prisma));
         },
-        async reconcileVerifiedRemote(task,traceId,claimedPublicUrl,actorId){
+        async reconcileVerifiedRemote(task,traceId,claimedPublicUrl,actorId,ownerAttestationReference){
             if(task.channel?.type!=='vk')throw Error('[VK_VERIFICATION_UNAVAILABLE]');
-            return reconcileVerifiedVkPublication({projectId:task.project_id,taskId:task.id,traceId,claimedPublicUrl,actorId});
+            return reconcileVerifiedVkPublication({projectId:task.project_id,taskId:task.id,traceId,claimedPublicUrl,actorId,ownerAttestationReference});
         },
     };
 }

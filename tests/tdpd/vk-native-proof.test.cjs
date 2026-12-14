@@ -78,3 +78,37 @@ test('native diagnostic crosses actual MCP wire with remediation and no publicat
  assert.equal(result.isError,true);assert.equal(result.structuredContent.code,'RPD_VK_CLIP_LISTING_UNCONFIRMED');assert.equal(result.structuredContent.submission_permitted,false);assert.equal(result.structuredContent.retry_allowed,false);assert.match(result.structuredContent.action,/reconciliation only/);assert.equal(result.structuredContent.stage,'native_observation');}
  finally{await client.close();await server.close();}
 });
+
+test('owner attestation records canonical manual fact only when registered observation matches claimed URL and package',async()=>{
+ const{reconcilePublicationInput}=require('../../src/services/unified_publication_contract.ts');
+ const validArgs={projectId:9,taskId:42,verifyExisting:true,traceId:'a'.repeat(32),confirmedPermalink:'https://vk.com/clip-987_9',ownerAttestationReference:'Owner confirmed 2026-12-14 that clip-987_9 matches task 42.'};
+ assert.equal(reconcilePublicationInput.safeParse(validArgs).success,true);
+ assert.equal(reconcilePublicationInput.safeParse({projectId:9,taskId:42,ownerAttestationReference:'Owner confirmed without verification'}).success,false);
+ assert.equal(reconcilePublicationInput.safeParse({...validArgs,confirmedAbsent:true}).success,false);
+ assert.equal(reconcilePublicationInput.safeParse({...validArgs,ownerAttestationReference:'Bearer secret-token-value'}).success,false);
+
+ const db=require('../../src/db.ts').default,remote=require('../../src/services/vk_publication_verification.client.ts'),writer=require('../../src/services/publication_fact.service.ts').default,{computePublicationPackageHash}=require('../../src/services/unified_publication_contract.ts');
+ const{reconcileVerifiedVkPublication}=require('../../src/services/vk_verified_reconciliation.ts');const time=new Date('2026-12-11T09:00:00.000Z');
+ const task={id:42,project_id:9,channel_id:17,schedule_at:time,channel:{id:17,project_id:9,type:'vk',is_active:true,config:{vk_id:'-987'},updated_at:time},selected_asset:{id:22,project_id:9,content_item_id:42,status:'approved',content_revision:2,file_url:payload.videoUrl,provenance:{planner_storage:{sha256:'b'.repeat(64)}},updated_at:time},status:'publishing',publication_mode:'owner_released',text_state:'accepted',accepted_revision:2,content_revision:2,visual_state:'APPROVED',visual_placement:'clip',draft_text:'Approved',publication_fact:null,published_link:null,updated_at:time};
+ const packageHash=computePublicationPackageHash({projectId:9,taskId:42,channelId:17,placement:'clip',text:'Approved',mediaSha256:'b'.repeat(64)}),approval={id:31,idempotency_key:'original-send',after_state:{package_hash:packageHash}};
+ const replacements=[[db.contentItem,'findFirst',async()=>task],[db.workflowEvent,'findFirst',async({where})=>where.command==='ba_approve_publication'?approval:null],[db.workflowEvent,'create',async()=>({id:1})],[db.connectorDispatchJob,'findFirst',async()=>null],[db.workItem,'findFirst',async()=>null]];
+ const originals=replacements.map(([obj,key])=>obj[key]),verify=remote.verifyVkRemotePublication,record=writer.record,prior={...process.env};
+ let writes=0,lastWriteArgs=null;
+ try{
+  Object.assign(process.env,env);for(const[obj,key,fn]of replacements)obj[key]=fn;
+  remote.verifyVkRemotePublication=async()=>({state:'NEEDS_OWNER_ATTESTATION',retryAllowed:false,observed:{objectId:'clip-987_9',publicUrl:'https://vk.com/clip-987_9'}});
+  writer.record=async(args)=>{writes++;lastWriteArgs=args;return{publication_fact:{id:777,public_url:args.publicUrl}};};
+  // Mismatched claimed URL must NOT write a fact
+  await assert.rejects(reconcileVerifiedVkPublication({projectId:9,taskId:42,actorId:'user:8',traceId:input.traceId,claimedPublicUrl:'https://vk.com/clip-987_10',ownerAttestationReference:validArgs.ownerAttestationReference}),/VK_ATTESTED_URL_MISMATCH/);
+  assert.equal(writes,0);
+  // Missing observation must NOT write a fact
+  remote.verifyVkRemotePublication=async()=>({state:'NEEDS_OWNER_ATTESTATION',retryAllowed:false});
+  const unobs=await reconcileVerifiedVkPublication({projectId:9,taskId:42,actorId:'user:8',traceId:input.traceId,claimedPublicUrl:'https://vk.com/clip-987_9',ownerAttestationReference:validArgs.ownerAttestationReference});
+  assert.equal(unobs.state,'NEEDS_OWNER_ATTESTATION');assert.equal(writes,0);
+  // Matching observed object + owner attestation records canonical manual fact
+  remote.verifyVkRemotePublication=async()=>({state:'NEEDS_OWNER_ATTESTATION',retryAllowed:false,observed:{objectId:'clip-987_9',publicUrl:'https://vk.com/clip-987_9'}});
+  const ok=await reconcileVerifiedVkPublication({projectId:9,taskId:42,actorId:'user:8',traceId:input.traceId,claimedPublicUrl:'https://vk.com/clip-987_9',ownerAttestationReference:validArgs.ownerAttestationReference});
+  assert.equal(ok.state,'OWNER_ATTESTED_VERIFIED');assert.equal(ok.factId,777);assert.equal(ok.permalink,'https://vk.com/clip-987_9');assert.equal(ok.confirmationMode,'manual');assert.equal(writes,1);
+  assert.equal(lastWriteArgs.confirmationMode,'manual');assert.equal(lastWriteArgs.evidence.type,'manual_note');
+ }finally{replacements.forEach(([obj,key],i)=>obj[key]=originals[i]);remote.verifyVkRemotePublication=verify;writer.record=record;for(const k of Object.keys(env)){if(prior[k]===undefined)delete process.env[k];else process.env[k]=prior[k];}await db.$disconnect();}
+});
