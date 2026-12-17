@@ -4,6 +4,7 @@ import { Api } from "telegram/tl";
 import { CustomFile } from "telegram/client/uploads";
 import { MarkdownParser } from "telegram/extensions/markdown";
 import { getAttributes } from "telegram/Utils";
+import { telegramUploadedVideoOptions } from './telegram_video_metadata';
 import prisma from "../db";
 import { config } from 'dotenv';
 
@@ -388,6 +389,7 @@ export class TelegramClientService {
                     }
                 }
 
+                const uploadedVideoOptions = telegramUploadedVideoOptions(fileSource);
                 let scheduleTime: number | undefined;
                 if (scheduleDate) {
                     scheduleTime = Math.floor(scheduleDate.getTime() / 1000);
@@ -433,6 +435,7 @@ export class TelegramClientService {
                                 result = await client.sendMessage(entity, {
                                     message: text,
                                     file: fileSource,
+                                    ...uploadedVideoOptions,
                                     parseMode: "markdown",
                                     schedule: scheduleTime
                                 });
@@ -455,6 +458,7 @@ export class TelegramClientService {
                                     const firstMsg = await client.sendMessage(entity, {
                                         message: caption,
                                         file: fileSource,
+                                        ...uploadedVideoOptions,
                                         parseMode: "markdown",
                                         schedule: scheduleTime
                                     });
@@ -489,6 +493,7 @@ export class TelegramClientService {
                         result = await client.sendMessage(entity, {
                             message: text,
                             file: fileSource,
+                            ...uploadedVideoOptions,
                             parseMode: "markdown",
                             schedule: scheduleTime
                         });
