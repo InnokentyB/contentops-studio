@@ -1,0 +1,35 @@
+name: planner-telegram-video-geometry-20261216
+services:
+  check:
+    image: europe-west4-docker.pkg.dev/content-ops-migration/planner-test/planner-runtime@sha256:b1b51fe9dce6d24a6c6ecb675a765113e016d5906409f2766680e158c5547c45
+    pull_policy: never
+    platform: linux/amd64
+    user: '1000:1000'
+    entrypoint: [sh]
+    working_dir: /work
+    network_mode: none
+    read_only: true
+    environment:
+      NODE_ENV: test
+      GIT_DIR: /home/innokenty/projects/ba-post-planner/.git/worktrees/ba-post-planner1
+      GIT_WORK_TREE: /work
+      NODE_OPTIONS: --max-old-space-size=3072
+      DATABASE_URL: postgresql://synthetic:synthetic@127.0.0.1:1/synthetic
+      APP_DATABASE_URL: postgresql://synthetic:synthetic@127.0.0.1:1/synthetic
+      BACKGROUND_JOBS_ENABLED: 'false'
+      ENABLE_INLINE_PUBLICATION_SCHEDULER: 'false'
+      QUEUE_WORKERS_ENABLED: 'false'
+    volumes:
+      - ../..:/work
+      - /home/innokenty/projects/ba-post-planner/.git:/home/innokenty/projects/ba-post-planner/.git:ro
+      - /home/innokenty/projects/ba-post-planner/node_modules/@types/pg:/app/node_modules/@types/pg:ro
+    tmpfs: ['/tmp:rw,nosuid,nodev,size=128m,mode=1777']
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cpus: 2
+    mem_limit: 4g
+    pids_limit: 128
+    logging: {driver: json-file, options: {max-size: 2m, max-file: '2'}}
+  quality:
+    extends: check
+    image: tower/planner-development:20261017
