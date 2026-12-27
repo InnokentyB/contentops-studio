@@ -581,6 +581,10 @@ export default function Settings() {
     const [newThreadsConnectionFeedback, setNewThreadsConnectionFeedback] = useState<string | null>(null)
     const [newChannelWorkflowMode, setNewChannelWorkflowMode] = useState<'prepare_only' | 'manual_handoff' | 'approval_required' | 'auto_publish'>('approval_required')
     const [newChannelContentLanguage, setNewChannelContentLanguage] = useState<'ru' | 'en'>('ru')
+    const [newChannelRssUrl, setNewChannelRssUrl] = useState('')
+    const [newChannelEditorUrl, setNewChannelEditorUrl] = useState('')
+    const [newChannelTextFormat, setNewChannelTextFormat] = useState<'markdown' | 'plain_text'>('markdown')
+    const [newChannelPlacement, setNewChannelPlacement] = useState<'article_cover' | 'feed' | 'video_cover'>('article_cover')
     const [newVkStatsToken, setNewVkStatsToken] = useState('')
     const [newVkUserToken, setNewVkUserToken] = useState('')
     const [newVkSearchToken, setNewVkSearchToken] = useState('')
@@ -1244,12 +1248,38 @@ export default function Settings() {
             if (profileUrl.protocol !== 'https:') {
                 return showToast(`${spec.label} profile must use https://`, 'warning');
             }
+            const trimmedRss = newChannelRssUrl.trim();
+            if (trimmedRss) {
+                try {
+                    const parsedRss = new URL(trimmedRss);
+                    if (parsedRss.protocol !== 'https:') return showToast('RSS/Atom feed URL must use https://', 'warning');
+                    config.rss_url = parsedRss.toString();
+                } catch {
+                    return showToast('RSS/Atom feed URL must be a valid HTTPS URL', 'warning');
+                }
+            }
+            const trimmedEditor = newChannelEditorUrl.trim();
+            if (newChannelType === 'custom_manual' && trimmedEditor) {
+                try {
+                    const parsedEditor = new URL(trimmedEditor);
+                    if (parsedEditor.protocol !== 'https:') return showToast('Editor URL must use https://', 'warning');
+                    config.editor_url = parsedEditor.toString();
+                } catch {
+                    return showToast('Editor URL must be a valid HTTPS URL', 'warning');
+                }
+            }
             config.platform = newChannelType;
             config.account_ref = newChannelName;
             config.profile_url = profileUrl.toString();
+            config.delivery_transport = 'manual_handoff';
             config.workflow_mode = 'manual_handoff';
             config.execution_modes = ['manual'];
-            config.canonical_placements = [...spec.placements];
+            if (newChannelType === 'custom_manual') {
+                config.canonical_placements = [newChannelPlacement];
+                config.text_format = newChannelTextFormat;
+            } else {
+                config.canonical_placements = [...spec.placements];
+            }
             config.capability_flags = {
                 api_publish: false,
                 manual_handoff: true,
@@ -2118,19 +2148,56 @@ export default function Settings() {
                                     </div>
                                 </>
                             ) : MANUAL_ONLY_PLATFORM_SPECS[newChannelType] ? (
-                                <div style={{ gridColumn: '1 / -1' }}>
-                                    <label>{locale === 'ru' ? `Ссылка на профиль ${MANUAL_ONLY_PLATFORM_SPECS[newChannelType]!.label}` : `${MANUAL_ONLY_PLATFORM_SPECS[newChannelType]!.label} profile URL`}</label>
-                                    <input
-                                        placeholder={MANUAL_ONLY_PLATFORM_SPECS[newChannelType]!.placeholder}
-                                        value={newChannelId}
-                                        onChange={e => setNewChannelId(e.target.value)}
-                                    />
-                                    <p className="text-muted" style={{ fontSize: '0.8rem', marginTop: '0.5rem' }}>
+                                <>
+                                    <div>
+                                        <label>{locale === 'ru' ? `Ссылка на профиль ${MANUAL_ONLY_PLATFORM_SPECS[newChannelType]!.label}` : `${MANUAL_ONLY_PLATFORM_SPECS[newChannelType]!.label} profile URL`}</label>
+                                        <input
+                                            placeholder={MANUAL_ONLY_PLATFORM_SPECS[newChannelType]!.placeholder}
+                                            value={newChannelId}
+                                            onChange={e => setNewChannelId(e.target.value)}
+                                        />
+                                    </div>
+                                    <div>
+                                        <label>{locale === 'ru' ? 'RSS / Atom лента (необязательно)' : 'RSS / Atom feed URL (optional)'}</label>
+                                        <input
+                                            placeholder="https://example.com/rss.xml"
+                                            value={newChannelRssUrl}
+                                            onChange={e => setNewChannelRssUrl(e.target.value)}
+                                        />
+                                    </div>
+                                    {newChannelType === 'custom_manual' && (
+                                        <>
+                                            <div>
+                                                <label>{locale === 'ru' ? 'Формат размещения' : 'Default placement'}</label>
+                                                <select value={newChannelPlacement} onChange={e => setNewChannelPlacement(e.target.value as 'article_cover' | 'feed' | 'video_cover')}>
+                                                    <option value="article_cover">{locale === 'ru' ? 'Статья (1200×630)' : 'Article cover (1200×630)'}</option>
+                                                    <option value="feed">{locale === 'ru' ? 'Пост (1080×1350)' : 'Feed post (1080×1350)'}</option>
+                                                    <option value="video_cover">{locale === 'ru' ? 'Видео (1280×720)' : 'Video cover (1280×720)'}</option>
+                                                </select>
+                                            </div>
+                                            <div>
+                                                <label>{locale === 'ru' ? 'Формат текста' : 'Text format'}</label>
+                                                <select value={newChannelTextFormat} onChange={e => setNewChannelTextFormat(e.target.value as 'markdown' | 'plain_text')}>
+                                                    <option value="markdown">Markdown</option>
+                                                    <option value="plain_text">Plain text</option>
+                                                </select>
+                                            </div>
+                                            <div style={{ gridColumn: '1 / -1' }}>
+                                                <label>{locale === 'ru' ? 'Ссылка на редактор (необязательно)' : 'Editor URL (optional)'}</label>
+                                                <input
+                                                    placeholder="https://example.com/dashboard/new"
+                                                    value={newChannelEditorUrl}
+                                                    onChange={e => setNewChannelEditorUrl(e.target.value)}
+                                                />
+                                            </div>
+                                        </>
+                                    )}
+                                    <p className="text-muted" style={{ fontSize: '0.8rem', marginTop: '0.25rem', gridColumn: '1 / -1' }}>
                                         {locale === 'ru'
                                             ? MANUAL_ONLY_PLATFORM_SPECS[newChannelType]!.helpRu
                                             : MANUAL_ONLY_PLATFORM_SPECS[newChannelType]!.helpEn}
                                     </p>
-                                </div>
+                                </>
                             ) : null}
                             {newChannelType !== 'linkedin' && (
                                 <div style={{ display: 'flex', alignItems: 'flex-end', gridColumn: '1 / -1' }}>

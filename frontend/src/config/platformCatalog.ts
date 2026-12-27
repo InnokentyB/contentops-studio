@@ -17,7 +17,8 @@ export type FrontendChannelType =
     | 'youtube'
     | 'instagram'
     | 'tiktok'
-    | 'site';
+    | 'site'
+    | 'custom_manual';
 
 export type ManualPlatformSpec = {
     label: string;
@@ -100,5 +101,13 @@ export const MANUAL_ONLY_PLATFORM_SPECS: Partial<Record<FrontendChannelType, Man
         placements: ['article_cover'],
         helpRu: 'Planner подготовит статью и обложку 1200×630 для публикации в вашем блоге.',
         helpEn: 'Planner prepares the article and 1200×630 cover for your website/blog.',
+    },
+    custom_manual: {
+        label: 'Custom Manual Channel',
+        placeholder: 'https://example.com/author',
+        defaultLanguage: 'ru',
+        placements: ['article_cover', 'feed', 'video_cover'],
+        helpRu: 'Универсальный ручной канал без деплоя: задайте формат текста, тип обложки и (опционально) RSS/Atom.',
+        helpEn: 'Generic manual channel with no deploy required: choose text format, placement, and optional RSS/Atom.',
     },
 };

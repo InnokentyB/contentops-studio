@@ -6,6 +6,9 @@ import { isDzenRemoteDeliveryReady, deliverDzenViaRemoteAdapter } from './dzen_r
 import { isDzenPublicationPlatform } from './vk_publication_route_contract';
 import { isDevtoApiReady, publishDevtoArticle } from './devto_api.service';
 import { isManualOnlyPlatform, normalizePlatformType } from './platform_catalog';
+import { resolveEffectiveTransport } from './publication_transport';
+import { buildManualHandoffPack } from './manual_handoff_pack';
+import { assertSafePublicHttpsUrl, isDomainAllowedForChannel } from './manual_reconciliation_verifier';
 import { resolveLinkedInCredentials } from './linkedin_connection_credentials';
 import { resolveEffectiveChannelConfig } from '../utils/channel.utils';
 import { publishDirect } from './mcp_publication/direct_publish';
@@ -78,6 +81,10 @@ export function evaluateUnifiedAdapterReadiness(
     if (isDzenPublicationPlatform(rawType)) {
         const check = deps.dzenReady ?? isDzenRemoteDeliveryReady;
         return check(projectId, channelConfig);
+    }
+
+    if (resolveEffectiveTransport(task.channel).transport === 'manual_handoff') {
+        return false;
     }
 
     let effective: Record<string, unknown>;
@@ -165,6 +172,12 @@ function createDeps(client: Prisma.TransactionClient | typeof prisma): UnifiedPu
         },
         async isAdapterReady(projectId, task) {
             return evaluateUnifiedAdapterReadiness(projectId, task);
+        },
+        buildHandoffPack(task) {
+            if (!task.channel) return undefined;
+            const resolved = resolveEffectiveTransport(task.channel);
+            if (resolved.transport !== 'manual_handoff') return undefined;
+            return buildManualHandoffPack(task);
         },
         async findApprovalEvent(projectId, taskId, idempotencyKey) {
             return client.workflowEvent.findFirst({
@@ -298,15 +311,20 @@ function createDeps(client: Prisma.TransactionClient | typeof prisma): UnifiedPu
             return { outcome: permalink ? 'published' : 'uncertain_after_submit', permalink };
         },
         async recordManualReconciliation(projectId, taskId, permalink) {
-            const task=await client.contentItem.findFirst({where:{id:taskId,project_id:projectId},select:{channel:{select:{type:true}}}});
+            const task=await client.contentItem.findFirst({where:{id:taskId,project_id:projectId},select:{channel:{select:{type:true,config:true}}}});
             if(!task?.channel)throw Error('[PUBLICATION_TASK_NOT_FOUND]');
             if(task.channel?.type==='vk')throw Error('[CANONICAL_FACT_RECONCILIATION_REQUIRED] Verified VK canonical fact lifecycle is required; task status/link cannot substitute for a fact');
+            const parsedUrl = assertSafePublicHttpsUrl(permalink);
+            const domainCheck = isDomainAllowedForChannel(parsedUrl, task.channel.config);
+            if (!domainCheck.allowed) {
+                throw Error(`[PERMALINK_DOMAIN_MISMATCH] Permalink host '${parsedUrl.hostname}' does not match channel domain '${domainCheck.expectedHost}'`);
+            }
             const changed=await client.contentItem.updateMany({
                 where: { id: taskId, project_id: projectId, channel:{type:{not:'vk'}} },
-                data: { published_link: permalink, status: 'published' },
+                data: { published_link: parsedUrl.toString(), status: 'published' },
             });
             if(changed.count!==1)throw Error('[CANONICAL_FACT_RECONCILIATION_REQUIRED] Channel binding changed; no publication success recorded');
-            return { id: taskId, permalink };
+            return { id: taskId, permalink: parsedUrl.toString() };
         },
         async reconcileRemoteAbsent(task) {
             if (task.channel?.type === 'vk') {

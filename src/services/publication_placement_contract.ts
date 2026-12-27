@@ -230,6 +230,52 @@ function basePlacementAssetContract(
             transport: { materialization: 'article', connector_authority: hasKey ? 'configured' : 'manual_only' }
         };
     }
+    if (normalizedType === 'custom_manual') {
+        if (placement === 'article_cover') {
+            return {
+                placement,
+                artifact_kind: 'article_cover',
+                dimensions: { width: 1200, height: 630, aspect_ratio: '1.91:1' },
+                safe_area: { unit: 'px', top: 63, right: 120, bottom: 63, left: 120 },
+                accepted_mime_types: ['image/png', 'image/jpeg'],
+                poll: { supported: false, configuration_mode: 'not_applicable', render_in_asset: false },
+                transport: { materialization: 'article', connector_authority: 'manual_only' }
+            };
+        }
+        if (placement === 'feed') {
+            return {
+                placement,
+                artifact_kind: 'feed',
+                dimensions: { width: 1080, height: 1350, aspect_ratio: '4:5' },
+                safe_area: { unit: 'px', top: 108, right: 86, bottom: 108, left: 86 },
+                accepted_mime_types: ['image/png', 'image/jpeg'],
+                poll: { supported: false, configuration_mode: 'not_applicable', render_in_asset: false },
+                transport: { materialization: 'feed_post', connector_authority: 'manual_only' }
+            };
+        }
+        if (placement === 'video_cover') {
+            return {
+                placement,
+                artifact_kind: 'video',
+                dimensions: { width: 1280, height: 720, aspect_ratio: '16:9' },
+                safe_area: null,
+                accepted_mime_types: ['image/png', 'image/jpeg'],
+                poll: { supported: false, configuration_mode: 'not_applicable', render_in_asset: false },
+                transport: { materialization: 'video', connector_authority: 'manual_only' }
+            };
+        }
+        if (placement === 'short') {
+            return {
+                placement,
+                artifact_kind: 'clip',
+                dimensions: { width: 1080, height: 1920, aspect_ratio: '9:16' },
+                safe_area: null,
+                accepted_mime_types: ['video/mp4'],
+                poll: { supported: false, configuration_mode: 'not_applicable', render_in_asset: false },
+                transport: { materialization: 'clip', connector_authority: 'manual_only' }
+            };
+        }
+    }
     if (['medium', 'tproger', 'substack', 'tilda', 'indiehackers'].includes(normalizedType) && placement === 'article_cover') {
         return {
             placement,
