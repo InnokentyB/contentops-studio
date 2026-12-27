@@ -36,7 +36,7 @@ test('platform catalog normalizes aliases and exposes unique canonical entries',
 });
 
 test('manual-only platforms declare canonical placements and manual handoff capabilities', () => {
-    for (const type of ['tproger', 'substack', 'tilda', 'indiehackers']) {
+    for (const type of ['tproger', 'substack']) {
         assert.ok(canonicalPlacementsForChannel({ type }).includes('article_cover'));
         const contract = publicationPlacementAssetContract({ type }, 'article_cover');
         assert.deepEqual(contract.dimensions, { width: 1200, height: 630, aspect_ratio: '1.91:1' });
@@ -44,6 +44,15 @@ test('manual-only platforms declare canonical placements and manual handoff capa
         assert.equal(isKnownPublicationPlacement({ type }, 'article_cover'), true);
         const adapter = publicationAdapterService.buildAdapterConfig('acct', { platform: type });
         assert.equal(adapter.capability_flags.manual_handoff, true);
+    }
+    for (const type of ['tilda', 'indiehackers']) {
+        const contract = publicationPlacementAssetContract({ type }, 'article_cover');
+        assert.deepEqual(contract.dimensions, { width: 1200, height: 630, aspect_ratio: '1.91:1' });
+        assert.deepEqual(contract.transport, { materialization: 'article', connector_authority: 'manual_only' });
+        assert.equal(
+            isKnownPublicationPlacement({ type, config: { canonical_placements: ['feed'], execution_modes: ['manual'] } }, 'feed'),
+            true
+        );
     }
 
     for (const type of ['youtube', 'tiktok']) {

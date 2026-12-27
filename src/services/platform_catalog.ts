@@ -13,6 +13,7 @@ export type PlatformCatalogEntry = {
     manualHandoffSupported: boolean;
     defaultWorkflowMode: 'prepare_only' | 'manual_handoff' | 'approval_required' | 'auto_publish';
     defaultLanguage: 'ru' | 'en';
+    omitFromDefaultPlacements?: boolean;
 };
 
 export const PLATFORM_CATALOG: readonly PlatformCatalogEntry[] = [
@@ -185,6 +186,7 @@ export const PLATFORM_CATALOG: readonly PlatformCatalogEntry[] = [
         manualHandoffSupported: true,
         defaultWorkflowMode: 'approval_required',
         defaultLanguage: 'en',
+        omitFromDefaultPlacements: true,
     },
     {
         type: 'tilda',
@@ -195,6 +197,7 @@ export const PLATFORM_CATALOG: readonly PlatformCatalogEntry[] = [
         manualHandoffSupported: true,
         defaultWorkflowMode: 'manual_handoff',
         defaultLanguage: 'ru',
+        omitFromDefaultPlacements: true,
     },
     {
         type: 'youtube',
@@ -245,6 +248,7 @@ export const PLATFORM_CATALOG: readonly PlatformCatalogEntry[] = [
         manualHandoffSupported: true,
         defaultWorkflowMode: 'manual_handoff',
         defaultLanguage: 'en',
+        omitFromDefaultPlacements: true,
     },
     {
         type: 'facebook',
@@ -312,6 +316,7 @@ export function isManualOnlyPlatform(type: string): boolean {
 export function defaultPlacementsMap(): Record<string, string[]> {
     const map: Record<string, string[]> = {};
     for (const entry of PLATFORM_CATALOG) {
+        if (entry.omitFromDefaultPlacements) continue;
         map[entry.type] = [...entry.placements];
         for (const alias of entry.aliases) {
             map[alias] = alias === 'zen_article' ? ['article_cover'] : [...entry.placements];
