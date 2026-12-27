@@ -17,6 +17,20 @@ async function leased(){const f=fixture();await release.repairBrowserPublication
     const lease=await svc.claimBrowserPublication(claim,f);
     return{f,claim,send:{...request,workItemId:claim.workItemId,leaseToken:lease.lease_token,idempotencyKey:'one-send'}};
 }
+test('S3 claim with apply=false is read-only and never writes a lease or workflow event',async()=>{
+    const f=fixture();await release.repairBrowserPublicationMetadata({...request,apply:true,idempotencyKey:'repair'},f);
+    await release.releaseBrowserPublication({...request,apply:true},f);
+    const eventsBefore=f.state.events.length;
+    const preview=await svc.claimBrowserPublication({...request,workItemId:f.state.work[0].id,idempotencyKey:'dry-claim',apply:false},f);
+    assert.equal(preview.applied,false);
+    assert.equal(preview.mutates_state,false);
+    assert.equal(preview.lease_token,null);
+    assert.equal(preview.claimable,true);
+    assert.equal(preview.replayed,false);
+    assert.equal(f.state.work[0].state,'available');
+    assert.equal(f.state.work[0].lease_token??null,null);
+    assert.equal(f.state.events.length,eventsBefore);
+});
 test('S3 claim replay returns only same current lease; durable audit never contains raw lease',async()=>{
     const {f,claim,send}=await leased();assert.ok(send.leaseToken);
     assert.equal((await svc.claimBrowserPublication(claim,f)).lease_token,send.leaseToken);

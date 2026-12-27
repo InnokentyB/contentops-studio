@@ -84,24 +84,101 @@ test('Odnoklassniki signature helper handles request parameters correctly', () =
     assert.equal(sig, sig.toLowerCase());
 });
 
-test('HabrService logs locally and returns mock post URL', async () => {
+test('HabrService fails closed without cookies or a verified webhook', async () => {
     const config = {
         api_token: 'habr_api_key',
         hub_ids: ['dev', 'pm']
     };
 
-    const mockUrl = await habrService.publishPost(config, 'Тестовый текст хабр', undefined, 'Тестовая статья');
-    
-    assert.ok(mockUrl);
-    assert.ok(mockUrl.startsWith('https://habr.com/ru/post/mock-'));
+    await assert.rejects(
+        () => habrService.publishPost(config, 'Тестовый текст хабр', undefined, 'Тестовая статья'),
+        /\[HABR_CONNECTOR_UNAVAILABLE\]/
+    );
 });
 
-test('VCService returns mock URL when credentials are not provided', async () => {
-    const config = {};
-    const mockUrl = await vcService.publishPost(config, 'Тестовый текст VC', undefined, 'Тестовая статья VC');
-    
-    assert.ok(mockUrl);
-    assert.ok(mockUrl.startsWith('https://vc.ru/mock-'));
+test('HabrService accepts verified HTTPS webhook URL and rejects mock or missing URLs', async (t: TestContext) => {
+    let mode: 'valid' | 'mock' | 'missing' | 'fail' = 'valid';
+    t.mock.method(globalThis, 'fetch', async () => {
+        if (mode === 'fail') {
+            return { ok: false, status: 502, text: async () => 'Bad Gateway' } as Response;
+        }
+        return {
+            ok: true,
+            json: async () => (
+                mode === 'valid'
+                    ? { url: 'https://habr.com/ru/articles/123456/' }
+                    : mode === 'mock'
+                        ? { url: 'https://habr.com/ru/post/mock-123/' }
+                        : {}
+            )
+        } as Response;
+    });
+
+    const config = { webhook_url: 'https://hooks.example.com/habr' };
+    assert.equal(
+        await habrService.publishPost(config, 'Body', undefined, 'Title'),
+        'https://habr.com/ru/articles/123456/'
+    );
+
+    mode = 'mock';
+    await assert.rejects(
+        () => habrService.publishPost(config, 'Body', undefined, 'Title'),
+        /\[HABR_PUBLICATION_URL_MISSING\]/
+    );
+
+    mode = 'missing';
+    await assert.rejects(
+        () => habrService.publishPost(config, 'Body', undefined, 'Title'),
+        /\[HABR_PUBLICATION_URL_MISSING\]/
+    );
+
+    mode = 'fail';
+    await assert.rejects(
+        () => habrService.publishPost(config, 'Body', undefined, 'Title'),
+        /\[HABR_WEBHOOK_FAILED\]/
+    );
+});
+
+test('VCService fails closed when credentials and webhook are not provided', async () => {
+    await assert.rejects(
+        () => vcService.publishPost({}, 'Тестовый текст VC', undefined, 'Тестовая статья VC'),
+        /\[VC_CONNECTOR_UNAVAILABLE\]/
+    );
+});
+
+test('VCService accepts verified HTTPS webhook URL and rejects mock or failing responses', async (t: TestContext) => {
+    let mode: 'valid' | 'mock' | 'fail' = 'valid';
+    t.mock.method(globalThis, 'fetch', async () => {
+        if (mode === 'fail') {
+            return { ok: false, status: 500, text: async () => 'Server Error' } as Response;
+        }
+        return {
+            ok: true,
+            json: async () => (
+                mode === 'valid'
+                    ? { published_url: 'https://vc.ru/services/999-test' }
+                    : { url: 'https://vc.ru/mock-123' }
+            )
+        } as Response;
+    });
+
+    const config = { webhook_url: 'https://hooks.example.com/vc' };
+    assert.equal(
+        await vcService.publishPost(config, 'Body', undefined, 'Title'),
+        'https://vc.ru/services/999-test'
+    );
+
+    mode = 'mock';
+    await assert.rejects(
+        () => vcService.publishPost(config, 'Body', undefined, 'Title'),
+        /\[VC_PUBLICATION_URL_MISSING\]/
+    );
+
+    mode = 'fail';
+    await assert.rejects(
+        () => vcService.publishPost(config, 'Body', undefined, 'Title'),
+        /\[VC_WEBHOOK_FAILED\]/
+    );
 });
 
 test('VCService successfully publishes to Osnova API and validates User-Agent', async (t: TestContext) => {
@@ -396,16 +473,28 @@ test('Dzen image upload blocks publication on the observed provider rejection', 
     }), { kind: 'uploaded' });
 });
 
-test('publicationAdapterService recognizes new platforms as direct-execution friendly', () => {
+test('publicationAdapterService requires real credentials for Habr, VC, DEV.to and Dzen direct execution', () => {
     const okAccount = { platform: 'ok' };
-    const habrAccount = { platform: 'habr_article' };
-    const vcAccount = { platform: 'vc_article' };
+    const unconfiguredHabrAccount = { platform: 'habr_article' };
+    const webhookHabrAccount = { platform: 'habr_article', webhook_url: 'https://hooks.example.com/habr' };
+    const cookieHabrAccount = { platform: 'habr_article', cookies_encrypted: 'enc:v1:test' };
+    const unconfiguredVcAccount = { platform: 'vc_article' };
+    const tokenVcAccount = { platform: 'vc_article', access_token: 'tok', subsite_id: 'sub' };
+    const webhookVcAccount = { platform: 'vc_article', webhook_url: 'https://hooks.example.com/vc' };
+    const unconfiguredDevtoAccount = { platform: 'devto' };
+    const configuredDevtoAccount = { platform: 'devto', api_key_encrypted: 'enc:v1:test' };
     const dzenAccount = { platform: 'dzen', cookies_encrypted: 'enc:v1:test' };
     const unconfiguredDzenAccount = { platform: 'dzen' };
 
     assert.equal(publicationAdapterService.supportsDirectExecution(okAccount), true);
-    assert.equal(publicationAdapterService.supportsDirectExecution(habrAccount), true);
-    assert.equal(publicationAdapterService.supportsDirectExecution(vcAccount), true);
+    assert.equal(publicationAdapterService.supportsDirectExecution(unconfiguredHabrAccount), false);
+    assert.equal(publicationAdapterService.supportsDirectExecution(webhookHabrAccount), true);
+    assert.equal(publicationAdapterService.supportsDirectExecution(cookieHabrAccount), true);
+    assert.equal(publicationAdapterService.supportsDirectExecution(unconfiguredVcAccount), false);
+    assert.equal(publicationAdapterService.supportsDirectExecution(tokenVcAccount), true);
+    assert.equal(publicationAdapterService.supportsDirectExecution(webhookVcAccount), true);
+    assert.equal(publicationAdapterService.supportsDirectExecution(unconfiguredDevtoAccount), false);
+    assert.equal(publicationAdapterService.supportsDirectExecution(configuredDevtoAccount), true);
     assert.equal(publicationAdapterService.supportsDirectExecution(dzenAccount), true);
     assert.equal(publicationAdapterService.supportsDirectExecution(unconfiguredDzenAccount), false);
 });

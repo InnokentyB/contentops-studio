@@ -999,6 +999,14 @@ class TelegramService {
         return this.bot.telegram.sendPhoto(chatId, photo, extra);
     }
 
+    async sendMediaGroup(
+        chatId: string | number,
+        media: Array<{ type: 'photo'; media: string | { source: Buffer }; caption?: string; parse_mode?: 'HTML' }>
+    ) {
+        console.log(`[TelegramService] Sending MediaGroup (${media.length} items) to ${chatId}.`);
+        return this.bot.telegram.sendMediaGroup(chatId, media);
+    }
+
     async scheduleMessage(chatId: string | number, text: string, timestamp: number, extra: any = {}) {
         console.log(`[TelegramService] Scheduling Message to ${chatId} at ${timestamp}`);
         return this.bot.telegram.callApi('sendMessage', {

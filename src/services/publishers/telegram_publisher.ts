@@ -510,4 +510,37 @@ export class TelegramPublisher {
     }
 }
 
+export type TelegramAlbumPhotoItem = {
+    type: 'photo';
+    media: string | { source: Buffer };
+    caption?: string;
+    parse_mode?: 'HTML';
+};
+
+export function buildTelegramAlbumMedia(
+    imageSources: Array<string | { source: Buffer }>,
+    captionHtml: string
+): { media: TelegramAlbumPhotoItem[]; overflowText: string | null } {
+    const CAPTION_LIMIT = 1024;
+    const fitsCaption = captionHtml.length <= CAPTION_LIMIT;
+    const media: TelegramAlbumPhotoItem[] = imageSources.map((source, index) => {
+        if (index === 0 && fitsCaption && captionHtml.length > 0) {
+            return {
+                type: 'photo',
+                media: source,
+                caption: captionHtml,
+                parse_mode: 'HTML'
+            };
+        }
+        return {
+            type: 'photo',
+            media: source
+        };
+    });
+    return {
+        media,
+        overflowText: fitsCaption || captionHtml.length === 0 ? null : captionHtml
+    };
+}
+
 export const telegramPublisher = new TelegramPublisher();

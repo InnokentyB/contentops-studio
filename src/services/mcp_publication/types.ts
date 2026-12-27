@@ -12,6 +12,7 @@ export interface DirectPublishParams {
     text: string;
     subreddit?: string;
     imageUrl?: string;
+    imageUrls?: string[];
     dryRun?: boolean;
 }
 

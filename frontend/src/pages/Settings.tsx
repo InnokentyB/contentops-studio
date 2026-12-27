@@ -11,6 +11,7 @@ import { useAuth } from '../context/auth'
 import { useToast } from '../components/toast'
 import { agentSaveError } from '../utils/agentSaveError'
 import { useLocale } from '../i18n/locale'
+import { MANUAL_ONLY_PLATFORM_SPECS, type FrontendChannelType } from '../config/platformCatalog'
 
 interface AgentConfig {
     role: string
@@ -572,7 +573,7 @@ export default function Settings() {
     const [editingChannelName, setEditingChannelName] = useState('')
     const [editingChannelConfig, setEditingChannelConfig] = useState<ApiJson>({})
     const [connectionTestFeedback, setConnectionTestFeedback] = useState<{ channelId: number; type: 'success' | 'error'; message: string } | null>(null)
-    const [newChannelType, setNewChannelType] = useState<'telegram' | 'vk' | 'linkedin' | 'ok' | 'habr' | 'vc' | 'zen' | 'threads' | 'medium'>('telegram')
+    const [newChannelType, setNewChannelType] = useState<FrontendChannelType>('telegram')
     const [newChannelName, setNewChannelName] = useState('')
     const [newChannelId, setNewChannelId] = useState('')
     const [newChannelUsername, setNewChannelUsername] = useState('')
@@ -1199,6 +1200,62 @@ export default function Settings() {
                     max_bytes: 26214400
                 }
             };
+        } else if (newChannelType === 'devto') {
+            let profileUrl: URL;
+            try {
+                profileUrl = new URL(newChannelId);
+            } catch {
+                return showToast('DEV.to profile must be a valid URL', 'warning');
+            }
+            if (profileUrl.protocol !== 'https:' || (profileUrl.hostname !== 'dev.to' && profileUrl.hostname !== 'www.dev.to')) {
+                return showToast('Use an https://dev.to/… profile URL', 'warning');
+            }
+            config.platform = 'devto';
+            config.account_ref = newChannelName;
+            config.profile_url = profileUrl.toString();
+            config.canonical_placements = ['article_cover'];
+            if (newChannelApiKey.trim()) {
+                config.api_key = newChannelApiKey.trim();
+                config.execution_modes = ['automated'];
+                config.capability_flags = {
+                    api_publish: true,
+                    manual_handoff: true,
+                    analytics_supported: false,
+                    auto_canvas_generation: false
+                };
+            } else {
+                config.workflow_mode = 'manual_handoff';
+                config.execution_modes = ['manual'];
+                config.capability_flags = {
+                    api_publish: false,
+                    manual_handoff: true,
+                    analytics_supported: false,
+                    auto_canvas_generation: false
+                };
+            }
+        } else if (MANUAL_ONLY_PLATFORM_SPECS[newChannelType]) {
+            const spec = MANUAL_ONLY_PLATFORM_SPECS[newChannelType]!;
+            let profileUrl: URL;
+            try {
+                profileUrl = new URL(newChannelId);
+            } catch {
+                return showToast(`${spec.label} profile must be a valid HTTPS URL`, 'warning');
+            }
+            if (profileUrl.protocol !== 'https:') {
+                return showToast(`${spec.label} profile must use https://`, 'warning');
+            }
+            config.platform = newChannelType;
+            config.account_ref = newChannelName;
+            config.profile_url = profileUrl.toString();
+            config.workflow_mode = 'manual_handoff';
+            config.execution_modes = ['manual'];
+            config.canonical_placements = [...spec.placements];
+            config.capability_flags = {
+                api_publish: false,
+                manual_handoff: true,
+                analytics_supported: false,
+                auto_canvas_generation: false
+            };
         }
 
         addChannel.mutate({
@@ -1698,13 +1755,22 @@ export default function Settings() {
                             <h3 className="text-base font-bold">{locale === 'ru' ? 'Новый канал' : 'New channel'}</h3>
                             <label className="sr-only" htmlFor="new-channel-platform">{locale === 'ru' ? 'Площадка' : 'Platform'}</label>
                             <select id="new-channel-platform" value={newChannelType} onChange={(e: ApiJson) => {
-                                const nextType = e.target.value;
+                                const nextType = e.target.value as FrontendChannelType;
                                 setNewChannelType(nextType);
                                 setNewThreadsConnectionFeedback(null);
                                 if (nextType === 'zen') setNewChannelWorkflowMode('auto_publish');
                                 if (nextType === 'medium') {
                                     setNewChannelWorkflowMode('manual_handoff');
                                     setNewChannelContentLanguage('en');
+                                }
+                                if (nextType === 'devto') {
+                                    setNewChannelWorkflowMode('approval_required');
+                                    setNewChannelContentLanguage('en');
+                                }
+                                const manualSpec = MANUAL_ONLY_PLATFORM_SPECS[nextType];
+                                if (manualSpec) {
+                                    setNewChannelWorkflowMode('manual_handoff');
+                                    setNewChannelContentLanguage(manualSpec.defaultLanguage);
                                 }
                             }}>
                                 <option value="telegram">Telegram</option>
@@ -1715,6 +1781,10 @@ export default function Settings() {
                                 <option value="zen">Zen (Dzen)</option>
                                 <option value="threads">Threads</option>
                                 <option value="medium">Medium</option>
+                                <option value="devto">DEV.to</option>
+                                {Object.entries(MANUAL_ONLY_PLATFORM_SPECS).map(([value, spec]) => (
+                                    <option key={value} value={value}>{spec!.label}</option>
+                                ))}
                             </select>
                         </div>
 
@@ -2025,6 +2095,40 @@ export default function Settings() {
                                         {locale === 'ru'
                                             ? 'Planner подготовит статью и durable-обложку, но публикация останется ручной. API-ключ не создаётся.'
                                             : 'Planner prepares the article and durable cover, but publication remains manual. No API key is created.'}
+                                    </p>
+                                </div>
+                            ) : newChannelType === 'devto' ? (
+                                <>
+                                    <div>
+                                        <label>{locale === 'ru' ? 'Публичный профиль DEV.to' : 'Public DEV.to profile'}</label>
+                                        <input
+                                            placeholder="https://dev.to/username"
+                                            value={newChannelId}
+                                            onChange={e => setNewChannelId(e.target.value)}
+                                        />
+                                    </div>
+                                    <div>
+                                        <label>{locale === 'ru' ? 'Forem API-ключ (необязательно)' : 'Forem API key (optional)'}</label>
+                                        <input
+                                            type="password"
+                                            placeholder={locale === 'ru' ? 'Для прямой публикации через DEV.to API' : 'For direct DEV.to API publishing'}
+                                            value={newChannelApiKey}
+                                            onChange={e => setNewChannelApiKey(e.target.value)}
+                                        />
+                                    </div>
+                                </>
+                            ) : MANUAL_ONLY_PLATFORM_SPECS[newChannelType] ? (
+                                <div style={{ gridColumn: '1 / -1' }}>
+                                    <label>{locale === 'ru' ? `Ссылка на профиль ${MANUAL_ONLY_PLATFORM_SPECS[newChannelType]!.label}` : `${MANUAL_ONLY_PLATFORM_SPECS[newChannelType]!.label} profile URL`}</label>
+                                    <input
+                                        placeholder={MANUAL_ONLY_PLATFORM_SPECS[newChannelType]!.placeholder}
+                                        value={newChannelId}
+                                        onChange={e => setNewChannelId(e.target.value)}
+                                    />
+                                    <p className="text-muted" style={{ fontSize: '0.8rem', marginTop: '0.5rem' }}>
+                                        {locale === 'ru'
+                                            ? MANUAL_ONLY_PLATFORM_SPECS[newChannelType]!.helpRu
+                                            : MANUAL_ONLY_PLATFORM_SPECS[newChannelType]!.helpEn}
                                     </p>
                                 </div>
                             ) : null}

@@ -22,6 +22,7 @@ export interface UnifiedTaskRecord {
     publication_mode: string | null;
     draft_text: string | null;
     published_link: string | null;
+    assets?: unknown;
     channel: { id: number; project_id: number; name: string; type: string; is_active: boolean; config: unknown } | null;
     selected_asset: { id: number; status: string; placement: string | null; file_url: string; provenance: unknown } | null;
     publication_fact: { id: number; outcome: string; permalink: string | null; published_at: string | Date } | null;

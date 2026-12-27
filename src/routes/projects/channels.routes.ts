@@ -9,6 +9,7 @@ import storageService from '../../services/storage.service';
 import generatorService from '../../services/generator.service';
 import workQueueService from '../../services/work_queue.service';
 import { CreateChannelSchema } from '../../schemas/routes.schema';
+import { listPlatformCatalog } from '../../services/platform_catalog';
 import {protectLinkedInConnectionConfig,LinkedInConnectionFieldsProtected} from '../../services/linkedin_connection_config_guard';
 import {
     sanitizeChannelConfig,
@@ -25,6 +26,10 @@ import {
 } from './helpers';
 
 export default async function projectChannelsRoutes(fastify: FastifyInstance) {
+    fastify.get('/api/projects/platform-catalog', async () => {
+        return { platforms: listPlatformCatalog() };
+    });
+
     // Resolve a new Threads channel identity before the channel (and its encrypted token) exists.
     // This endpoint never persists the supplied token.
     fastify.post('/api/projects/:id/channels/test-connection', async (request, reply) => {
@@ -80,6 +85,20 @@ export default async function projectChannelsRoutes(fastify: FastifyInstance) {
                 type,
                 name,
                 config: storedConfig as any
+            }
+        });
+
+        await prisma.event.create({
+            data: {
+                entity_type: 'project',
+                entity_id: projectId,
+                event_type: 'channel.created',
+                payload: {
+                    channel_id: channel.id,
+                    type: channel.type,
+                    name: channel.name,
+                    actor_id: `user:${user.id}`
+                }
             }
         });
 
