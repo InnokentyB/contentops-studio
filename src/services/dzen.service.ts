@@ -87,11 +87,7 @@ class DzenService {
     }
 
     /** Read the authenticated Studio publication list for duplicate-safe incident reconciliation. */
-    async readStudioPublications(config: DzenConfig, taskId?: 1002) {
-        if (taskId === 1002) {
-            const { readDzen1002NativeDiagnostic } = await import('./dzen1002_inventory_browser');
-            return readDzen1002NativeDiagnostic(config);
-        }
+    async readStudioPublications(config: DzenConfig) {
         if (!config.cookies?.trim()) {
             throw new Error('An authenticated Dzen session is required');
         }

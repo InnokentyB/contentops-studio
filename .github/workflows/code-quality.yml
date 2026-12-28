@@ -77,27 +77,14 @@ jobs:
           docker compose -f ops/publication-tests/compose.yaml down
           docker compose -f ops/egress/compose.yaml down
           docker compose -p planner-owned-lifecycle-ci -f ops/publication-tests/compose.yaml -f tests/fixtures/owned-publication-store.compose.yaml down
-  dzen1002-runtime-contract:
-    name: Dzen1002 durable attempt and receipt contracts
+  delivery-and-auth-contract:
+    name: Delivery, auth and quality contracts
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: dzen_synthetic
-          POSTGRES_PASSWORD: dzen_synthetic_only
-          POSTGRES_DB: dzen_store_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U dzen_synthetic -d dzen_store_test"
-          --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       PUPPETEER_SKIP_DOWNLOAD: 'true'
       TELEGRAM_BOT_TOKEN: '000000:synthetic-test-token-never-used-for-provider-calls'
       DATABASE_URL: 'postgresql://fixture:fixture@127.0.0.1:1/fixture'
-      DZEN1002_TEST_DATABASE_URL: 'postgresql://dzen_synthetic:dzen_synthetic_only@127.0.0.1:5432/dzen_store_test'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -108,19 +95,14 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build:backend
-      - name: Bounded commands, fact bypass and native fixtures without provider access
+      - name: Delivery, Dzen publication and remote MCP auth contracts
         run: |
-          node --test --test-concurrency=1 tests/tdpd/dzen1002-runtime.test.cjs tests/tdpd/dzen1002-fact-boundary.test.cjs tests/tdpd/dzen1002-store-custody.test.cjs tests/tdpd/dzen1002-native-*.cjs
-          node --test --test-concurrency=1 dist/tests/dzen1002*.test.js dist/tests/dzen_task1002_route.test.js dist/tests/dzen_task_publication.service.test.js dist/tests/remote_mcp_auth.test.js dist/tests/delivery.service.test.js
-      - name: Real PostgreSQL races, rollback and post-submit receipt custody
-        run: |
-          npx prisma db push --config tests/fixtures/dzen1002-store-prisma.config.ts
-          node --test --test-concurrency=1 tests/tdpd/dzen1002-store.test.cjs
+          node --test --test-concurrency=1 dist/tests/remote_mcp_auth.test.js dist/tests/delivery.service.test.js
       - run: npm run quality:gate
         env:
           RUNTIME_POLICY_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
-  linkedin1128-contract:
-    name: LinkedIn1128 claimed-WI lifecycle contracts
+  publication-lifecycle-contract:
+    name: Publication lifecycle contracts
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -182,18 +164,12 @@ jobs:
           done < <(find src/tests -name '*.test.ts' -print | sort)
       - name: Mocked existing-WI and principal contracts (no provider calls)
         run: |
-          node --test --test-concurrency=1 tests/tdpd/linkedin1086-recovery.red.test.cjs tests/tdpd/linkedin1086-control.unit.test.js tests/tdpd/linkedin1086-lifecycle.unit.test.js
-          node --test --test-concurrency=1 tests/tdpd/linkedin1135.unit.test.js dist/tests/linkedin1135_contract.test.js
           node --test --test-concurrency=1 tests/tdpd/review-handoff-repair.unit.test.js tests/tdpd/linkedin-feed-geometry.test.cjs tests/tdpd/linkedin-geometry-refresh.test.cjs dist/tests/manual_only_handoff.test.js
-          node --test --test-concurrency=1 dist/tests/dzen1002_manifest_fence.test.js dist/tests/dzen_task1002_route.test.js dist/tests/dzen1002_inventory*.test.js
-          node --test --test-concurrency=1 dist/tests/linkedin1128*.test.js dist/tests/linkedin_browser_owner_release.test.js dist/tests/remote_mcp_auth.test.js
-          node --test --test-concurrency=1 tests/tdpd/linkedin1128-store.unit.test.js
-          node --test --test-concurrency=1 tests/tdpd/linkedin1128-lease.unit.test.js
-          node --test --test-concurrency=1 tests/tdpd/linkedin1128-rev3*.unit.test.js
+          node --test --test-concurrency=1 dist/tests/linkedin_browser_owner_release.test.js dist/tests/remote_mcp_auth.test.js
           node --test --test-concurrency=1 tests/tdpd/manifest-transaction.unit.test.js
           node --test --test-concurrency=1 dist/tests/exact_owned_route_guard.test.js dist/tests/vk_generic_publication_route.test.js
-  threads1114-contract:
-    name: Threads1114 exact lifecycle contracts
+  threads-lifecycle-contract:
+    name: Threads lifecycle contracts
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -222,16 +198,12 @@ jobs:
       - run: npm run build:backend
       - name: Isolated provider and transaction contract mocks (no live credentials)
         run: |
-          node --test --test-concurrency=1 dist/tests/threads1114*.test.js dist/tests/threads_generic_release.test.js dist/tests/threads_verified_publication.test.js dist/tests/threads_publication.test.js dist/tests/threads1110_current_manifest_tool.test.js dist/tests/remote_mcp_auth.test.js dist/tests/threads_engagement.test.js dist/tests/threads_task_publication.service.test.js dist/tests/threads_pending_release.test.js
-          node --test --test-concurrency=1 tests/tdpd/threads1114-store.unit.test.js
+          node --test --test-concurrency=1 dist/tests/threads_generic_release.test.js dist/tests/threads_verified_publication.test.js dist/tests/threads_publication.test.js dist/tests/remote_mcp_auth.test.js dist/tests/threads_engagement.test.js dist/tests/threads_task_publication.service.test.js dist/tests/threads_pending_release.test.js
           node --test --test-concurrency=1 tests/tdpd/manifest-transaction.unit.test.js
       - name: Real PostgreSQL CAS race in an ephemeral CI database only
         run: |
           DATABASE_URL="$TDPD_TEST_DATABASE_URL" npx prisma db push
-          node --test --test-concurrency=1 tests/tdpd/threads1114-postgres.integration.test.js
           node --test --test-concurrency=1 tests/tdpd/review-handoff-postgres.integration.test.js
-          node --test --test-concurrency=1 tests/tdpd/linkedin1135-postgres.integration.test.js
-          node --test --test-concurrency=1 tests/tdpd/linkedin1086-recovery-postgres.integration.test.js
   audit:
     name: Code Quality & Security Gate
     runs-on: ubuntu-latest

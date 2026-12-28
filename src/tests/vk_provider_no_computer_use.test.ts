@@ -7,7 +7,7 @@ import ts from 'typescript';
 test('VKROUTE-005 Dzen/VK adapter graphs cannot import Computer Use or call personal-tab/CDP controls', () => {
     const root = path.resolve('src');
     const pending = ['workers/vk_connector_consumer.ts', 'services/vk_connector_operator_dispatch.ts', 'services/vk_connector_provider_execution.ts',
-        'services/dzen_task1002_route.service.ts', 'services/dzen1002_inventory_browser.ts']
+        'services/publication_owned_route.ts', 'services/dzen.service.ts']
         .map(file => path.join(root, file));
     const seen = new Set<string>(), forbidden: string[] = [];
     while (pending.length) {

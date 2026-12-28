@@ -18,8 +18,6 @@ import { loadPublicationPlanContext } from './plans';
 import { resolveTaskScheduleAt, assertPublicationTaskMutableForMcp } from './helpers';
 import { PublicationOutcome } from './types';
 import { sanitizeChannelConfig } from '../../utils/channel.utils';
-import { linkedIn1128ManualHandoff } from '../linkedin1128_release_policy';
-import { preserve1086Handoff } from '../linkedin1086_projection';
 import { ownerManualFactReadback } from '../owner_manual_publication_readback';
 
 type PublicationTaskWithChannel = {
@@ -35,7 +33,7 @@ export function sanitizePublicationTaskChannel<T extends PublicationTaskWithChan
 
 export function publicationHandoffWithLanguage<T extends Record<string, unknown>>(bundle: T,
     channel: Parameters<typeof publicationContentLanguage>[0], taskMetadata: unknown) {
-    return preserve1086Handoff({ ...bundle, content_language: publicationContentLanguage(channel, taskMetadata) }, taskMetadata);
+    return { ...bundle, content_language: publicationContentLanguage(channel, taskMetadata) };
 }
 
 /**
@@ -215,9 +213,7 @@ export async function getPublicationTask(projectId: number, taskId: number) {
     }
 
     const bundle = publicationPlanService.buildHandoffBundle({ ...plan, actions: [action] } as unknown as Parameters<typeof publicationPlanService.buildHandoffBundle>[0], item);
-    const languageBundle = publicationHandoffWithLanguage(bundle, item.channel, item.quality_report);
-    const bundleWithLanguage = item.id === 1128 && projectId === 7
-        ? linkedIn1128ManualHandoff(languageBundle, item.quality_report) : languageBundle;
+    const bundleWithLanguage = publicationHandoffWithLanguage(bundle, item.channel, item.quality_report);
     return sanitizePublicationTaskChannel({
         ...item,
         publication_fact: publicationFact,

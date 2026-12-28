@@ -1,12 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { registerLinkedIn1086Tools } from './linkedin1086_tools';
-import { registerLinkedIn1128Rev3Tools } from './linkedin1128_rev3_tools';
-import { registerLinkedIn1128SubmissionTools } from './linkedin1128_submission_tools';
-import { registerThreads1114Tools } from './threads1114_tools';
 import { registerGenericThreadsReleaseTool } from './threads_generic_release_tool';
 import { registerVkConnectorTools } from './vk_connector_tools';
-import { registerLinkedInTask1128IdentityTool } from './linkedin_task1128_identity_tool';
-import { registerTomorrowPublicationTools } from './tomorrow_publication_tools';
 import { z } from 'zod';
 import ownerPublicationControlsService from '../../services/owner_publication_controls.service';
 import { claimLinkedInBrowserPublication, releaseLinkedInBrowserTaskWithPrisma } from '../../services/linkedin_browser_owner_release.service';
@@ -35,14 +29,8 @@ import {
  * @param server - Target MCP server instance.
  */
 export function registerReleaseControlTools(server: McpServer): void {
-    registerLinkedIn1086Tools(server);
-    registerLinkedIn1128Rev3Tools(server);
-    registerLinkedIn1128SubmissionTools(server);
-    registerThreads1114Tools(server);
     registerGenericThreadsReleaseTool(server);
     registerVkConnectorTools(server);
-    registerLinkedInTask1128IdentityTool(server);
-    registerTomorrowPublicationTools(server);
     server.registerTool('ba_release_approved_vk_browser_task', {
         description: 'Project-owner audited release of one exact accepted VK feed, article, video, Story or Clip revision to the local browser-publisher queue. It never opens VK, uploads media, publishes, or records a publication fact.',
         inputSchema: {
