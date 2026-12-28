@@ -9,7 +9,7 @@ import {
     publicationPlacementManualChecklistNotes
 } from '../publication_placement_contract';
 import { bindVkStoryPollToRevision } from '../vk_story_poll';
-import { resolveTask1100StoryFrames } from '../telegram_task1100_story_sequence';
+import { resolveTelegramStoryFrames } from '../telegram_story_sequence';
 import {
     resolveRef,
     dedupeResourceFiles,
@@ -170,7 +170,7 @@ export function buildHandoffBundle(
     const persistedKeyPoints = Array.isArray(item.key_points) ? item.key_points : [];
     const persistedAssetsByRef = new Map<string, Record<string, unknown>>();
     const selectedAsset = resolveApprovedSelectedAsset(item);
-    const storyFrames = resolveTask1100StoryFrames(item);
+    const storyFrames = resolveTelegramStoryFrames(item);
     const acceptedContent = resolveAcceptedPublicationBody(item, options.requireAcceptedContent);
     const nativePollCandidate = canonicalChannelType === 'vk' && placement === 'story'
         ? (itemAssets.vk_story_poll ?? null)

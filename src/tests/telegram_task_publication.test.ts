@@ -2,7 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash } from 'crypto';
 import { isToolAllowedForProfile } from '../mcp/capabilities';
-import { TASK1100_ACCEPTED_BODY } from '../services/telegram_task1100_story_sequence';
+const STORY_SEQUENCE_BODY = `1/3
+Текст принят. Время прошло. Ссылки нет.
+
+2/3
+Четыре состояния вместо одного «готово»
+
+3/3
+Читать разбор: https://t.me/spherical_analyst/1279`;
 
 process.env.TELEGRAM_BOT_TOKEN ||= 'test:telegram-task-publication';
 process.env.SUPABASE_URL ||= 'https://example.supabase.co';
@@ -164,7 +171,7 @@ function task1100() {
         id: 1100, channel_id: 108, type: 'publication', visual_placement: 'story',
         visual_decision_version: 4,
         publication_mode: 'owner_released', status: 'ready_for_execution',
-        draft_text: TASK1100_ACCEPTED_BODY,
+        draft_text: STORY_SEQUENCE_BODY,
         content_revision: 4, accepted_revision: 4,
         schedule_at: new Date('2026-10-11T23:59:59.000Z'), selected_asset_id: 155,
         selected_asset: frames[2], image_assets: frames, publication_fact: null

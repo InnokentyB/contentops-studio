@@ -1,4 +1,4 @@
-import type { TelegramStoryFrame } from './telegram_task1100_story_sequence';
+import type { TelegramStoryFrame } from './telegram_story_sequence';
 
 type StoryIdentity = { storyId: number; publicLink: string | null };
 

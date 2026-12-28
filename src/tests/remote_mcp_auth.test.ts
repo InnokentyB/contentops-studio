@@ -177,17 +177,22 @@ test('only the owner MCP profile discovers audited content review recovery', () 
     assert.ok(tools.includes('ba_preview_retirement_uncertainty_projection'));
     assert.ok(tools.includes('ba_apply_retirement_uncertainty_projection'));
     assert.ok(tools.includes('ba_release_approved_dzen_task'));
-    assert.ok(tools.includes('ba_repair_task1069_telegram_video_route'));
-    assert.ok(tools.includes('ba_repair_task1071_telegram_video_route'));
-    assert.ok(tools.includes('ba_release_linkedin_task1075_browser'));
-    assert.ok(tools.includes('ba_release_x_task1025_browser'));
     assert.ok(tools.includes('ba_release_approved_vk_browser_task'));
-    assert.ok(tools.includes('ba_release_x_task1042_browser'));
-    assert.ok(tools.includes('ba_prepare_x_task1042_text_only_package'));
-    assert.ok(tools.includes('ba_recover_x_task1042_overlength_release'));
-    assert.ok(tools.includes('ba_release_linkedin_task1072_personal_browser'));
-    assert.ok(tools.includes('ba_release_threads_task1043_api'));
-    assert.ok(tools.includes('ba_publish_threads_task1043'));
+    assert.ok(tools.includes('ba_release_approved_linkedin_browser_task'));
+    assert.ok(tools.includes('ba_release_approved_telegram_task'));
+    assert.ok(tools.includes('ba_correct_owner_released_task_schedule'));
+    assert.ok(tools.includes('ba_preview_vk_browser_pre_provider_recovery'));
+    assert.ok(tools.includes('ba_apply_vk_browser_pre_provider_recovery'));
+    assert.ok(!tools.includes('ba_repair_task1069_telegram_video_route'));
+    assert.ok(!tools.includes('ba_repair_task1071_telegram_video_route'));
+    assert.ok(!tools.includes('ba_release_linkedin_task1075_browser'));
+    assert.ok(!tools.includes('ba_release_x_task1025_browser'));
+    assert.ok(!tools.includes('ba_release_x_task1042_browser'));
+    assert.ok(!tools.includes('ba_prepare_x_task1042_text_only_package'));
+    assert.ok(!tools.includes('ba_recover_x_task1042_overlength_release'));
+    assert.ok(!tools.includes('ba_release_linkedin_task1072_personal_browser'));
+    assert.ok(!tools.includes('ba_release_threads_task1043_api'));
+    assert.ok(!tools.includes('ba_publish_threads_task1043'));
 });
 
 test('editor, publisher and growth profiles expose only their governed lifecycle tools', () => {
@@ -208,22 +213,13 @@ test('editor, publisher and growth profiles expose only their governed lifecycle
     assert.ok(!publisherTools.includes('ba_claim_work_item'));
     assert.ok(publisherTools.includes('ba_publish_publication_task'));
     assert.ok(publisherTools.includes('ba_publish_threads_task'));
-    assert.ok(publisherTools.includes('ba_release_x_task1042_browser'));
-    assert.ok(publisherTools.includes('ba_prepare_x_task1042_text_only_package'));
-    assert.ok(!publisherTools.includes('ba_recover_x_task1042_overlength_release'));
-    assert.ok(publisherTools.includes('ba_claim_x_task1042_browser_publication'));
-    assert.ok(publisherTools.includes('ba_release_linkedin_task1072_personal_browser'));
-    assert.ok(publisherTools.includes('ba_claim_linkedin_task1072_browser_publication'));
-    assert.ok(publisherTools.includes('ba_release_threads_task1043_api'));
-    assert.ok(publisherTools.includes('ba_publish_threads_task1043'));
     assert.ok(publisherTools.includes('ba_confirm_publication'));
     assert.ok(!publisherTools.includes('ba_configure_vk_story_poll'));
     assert.ok(!publisherTools.includes('ba_publish_direct'));
     assert.ok(!publisherTools.includes('ba_repair_publication_placement'));
-    assert.ok(!publisherTools.includes('ba_repair_task1069_telegram_video_route'));
-    assert.ok(!publisherTools.includes('ba_repair_task1071_telegram_video_route'));
-    assert.ok(!publisherTools.includes('ba_release_linkedin_task1075_browser'));
-    assert.ok(!publisherTools.includes('ba_release_x_task1025_browser'));
+    assert.ok(!publisherTools.includes('ba_release_approved_dzen_task'));
+    assert.ok(!publisherTools.includes('ba_release_approved_linkedin_browser_task'));
+    assert.ok(!publisherTools.includes('ba_recover_content_review'));
     assert.ok(publisherTools.includes('ba_release_approved_vk_browser_task'));
 
     const growthTools = Object.keys((createPlannerMcpServer({ profile: 'growth_analyst' } as any) as any)._registeredTools || {});

@@ -19,7 +19,7 @@ import {
     telegramPhoneHint
 } from '../utils/telegram_account_secrets';
 import { buildTelegramStoryMediaAreas } from './telegram_story_native_link';
-import type { TelegramStoryNativeLink } from './telegram_task1100_story_sequence';
+import type { TelegramStoryNativeLink } from './telegram_story_sequence';
 
 config();
 
