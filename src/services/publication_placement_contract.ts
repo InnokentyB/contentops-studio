@@ -1,7 +1,21 @@
 import publicationAdapterService from './publication_adapter.service';
 import { defaultPlacementsMap, normalizePlatformType } from './platform_catalog';
 
-const DEFAULT_PLACEMENTS: Record<string, string[]> = defaultPlacementsMap();
+const DEFAULT_PLACEMENTS: Record<string, string[]> = typeof defaultPlacementsMap === 'function'
+    ? defaultPlacementsMap()
+    : {
+        telegram: ['feed', 'story', 'album'], telegram_chat: ['feed', 'story', 'album'],
+        vk: ['feed', 'story', 'clip', 'article_cover', 'video_cover'],
+        dzen: ['feed', 'article_cover'], dzen_article: ['article_cover'],
+        zen: ['feed', 'article_cover'], zen_article: ['article_cover'],
+        threads: ['feed'], linkedin: ['feed'], x: ['feed'], setka: ['feed'],
+        devto: ['article_cover'], habr: ['article_cover'], vc: ['article_cover'], ok: ['feed'],
+        tproger: ['article_cover'], substack: ['article_cover'], medium: ['article_cover'],
+        blog: ['article_cover'], site: ['article_cover'],
+        youtube: ['video_cover', 'short'], instagram: ['feed', 'story', 'reel'],
+        tiktok: ['video_cover', 'short'], hackernews: ['feed'], facebook: ['feed'],
+        email: ['article_cover'], video: ['video_cover'],
+    };
 
 export type PublicationPlacementAssetContract = {
     placement: string;
@@ -32,7 +46,7 @@ export function publicationPlacementAssetContract(
 }
 
 function placementPlatform(type:string):string {
-    return normalizePlatformType(type);
+    return typeof normalizePlatformType === 'function' ? normalizePlatformType(type) : type.trim().toLowerCase();
 }
 
 function declaredPlacements(type:string):string[] {
