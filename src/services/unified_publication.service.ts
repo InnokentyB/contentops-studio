@@ -8,6 +8,7 @@ import {
     preparePublicationInput,
     publishPublicationInput,
     reconcilePublicationInput,
+    resolvePublicationPlacement,
 } from './unified_publication_contract';
 
 export interface UnifiedTaskRecord {
@@ -49,6 +50,8 @@ export interface UnifiedDispatchOutcome {
     permalink?: string | null;
     factId?: number;
     reason?: string;
+    message?: string;
+    remediation?: string;
     retryAllowed?: boolean;
 }
 
@@ -105,7 +108,7 @@ function taskPackageHash(task: UnifiedTaskRecord): string {
         projectId: task.project_id,
         taskId: task.id,
         channelId: task.channel_id,
-        placement: task.visual_placement || 'feed',
+        placement: resolvePublicationPlacement(task.visual_placement),
         text: task.draft_text,
         mediaSha256: task.selected_asset ? extractAssetSha256(task.selected_asset.provenance) : null,
     });
@@ -134,7 +137,7 @@ export async function preparePublication(
         taskId,
         packageHash,
         channel: task.channel ? { id: task.channel.id, name: task.channel.name, type: task.channel.type } : null,
-        placement: task.visual_placement || 'feed',
+        placement: resolvePublicationPlacement(task.visual_placement),
         textPreview: (task.draft_text ?? '').trim().slice(0, 200),
         hasMedia: Boolean(task.selected_asset),
         adapterReady,

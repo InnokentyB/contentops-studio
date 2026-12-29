@@ -13,6 +13,12 @@ const safeHttpsUrl = z.string().url().refine((raw) => {
 }, 'HTTPS URL required');
 
 export const UNIFIED_APPROVE_COMMAND = 'ba_approve_publication';
+
+/** Match existing approval hashes even when the catalog lists another placement first. */
+export function resolvePublicationPlacement(placement: string | null): string {
+    return placement || 'feed';
+}
+
 export const UNIFIED_PUBLICATION_TOOLS = [
     'ba_prepare_publication',
     'ba_approve_publication',

@@ -137,6 +137,11 @@ export async function releaseLinkedInBrowserTask(
 
         const task = await tx.contentItem.findFirst({ where: { id: args.taskId, project_id: args.projectId },
             include: { channel: true, selected_asset: true, publication_fact: true } });
+        const report = task?.quality_report;
+        if (report != null && (typeof report !== 'object' || Array.isArray(report)
+            || ('publication_hold' in report && report.publication_hold))) {
+            throw new Error('[PUBLICATION_HOLD] LinkedIn release blocked by a hold or invalid report. Ask the owner to resolve it and verify the accepted package before retrying.');
+        }
         const bodyHash = dependencies.hashBody(task?.draft_text || '');
         const noVisual = args.expectedSelectedAssetId === null;
         const decision = noVisual ? await tx.artDirectionDecision?.findFirst({ where: {
@@ -200,7 +205,7 @@ export async function releaseLinkedInBrowserTask(
         }, data: {
             status: 'browser_required', publication_mode: 'browser_required',
             quality_report: {
-                ...((task.quality_report as Record<string, unknown> | null) || {}),
+                ...report,
                 publication_route: 'browser_required',
                 owner_release: {
                     publication_authorized: true, actor_id: args.actorId,
