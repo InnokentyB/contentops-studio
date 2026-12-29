@@ -596,3 +596,34 @@ test('an uncertain provider failure creates no fact and cannot be treated as pub
     assert.equal(calls.events.length, 1);
     assert.equal(calls.updates[calls.updates.length - 1].status, 'publishing');
 });
+
+test('Telegram cannot substitute an unrelated sequence for the selected story before claim', async () => {
+    const single = { ...task1100Frame(201, 1, 'a'.repeat(64)), alt_text: 'Single', provenance: {
+        planner_storage: { managed: true, mime_type: 'image/jpeg', sha256: 'a'.repeat(64) }
+    } };
+    const releaseEvent = { after_state: {
+        task_id: 1100, channel_id: 108, content_revision: 4, accepted_revision: 4,
+        schedule_at: '2026-10-11T23:59:59.000Z',
+        body_sha256: createHash('sha256').update(STORY_SEQUENCE_BODY).digest('hex'),
+        placement: 'story', publication_mode: 'owner_released', selected_asset_id: single.id
+    } };
+    const h = harness({ ...task1100(), selected_asset_id: single.id, selected_asset: single }, { releaseEvent });
+    await assert.rejects(h.service.execute({ projectId: 10, taskId: 1100, dryRun: true }),
+        /TELEGRAM_STORY_SEQUENCE_PACKAGE_CHANGED/);
+    assert.deepEqual(h.calls.provider, []);
+    assert.deepEqual(h.calls.updates, []);
+});
+
+test('Telegram picks only the selected sequence and rejects conflicting or missing bindings', () => {
+    const { resolveTelegramStoryFrames } = require('../services/telegram_story_sequence') as typeof import('../services/telegram_story_sequence');
+    const frames = [1, 2, 3].map(index => task1100Frame(index, index, 'a'.repeat(64)));
+    const other = frames.map(frame => ({ ...frame, id: frame.id + 10,
+        provenance: { ...frame.provenance, sequence_key: 'another' } }));
+    const item = { ...task1100(), selected_asset_id: 2, selected_asset: frames[1], image_assets: [...other, ...frames] };
+    assert.deepEqual(resolveTelegramStoryFrames(item)?.map(frame => frame.assetId), [1, 2, 3]);
+    for (const changes of [{ selected_asset_id: null }, { selected_asset: other[1] }, { image_assets: [] },
+        { selected_asset: { ...frames[1], file_url: 'https://cdn.example/different.jpg' } },
+        { selected_asset: { ...frames[1], status: 'rejected' } }, { accepted_revision: 5 }]) {
+        assert.throws(() => resolveTelegramStoryFrames({ ...item, ...changes }), /TELEGRAM_STORY_SEQUENCE_PACKAGE_CHANGED/);
+    }
+});

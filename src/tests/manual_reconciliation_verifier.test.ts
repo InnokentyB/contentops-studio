@@ -1,3 +1,4 @@
+import { stubHttps } from './public_https_fixture';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -34,7 +35,7 @@ test('isDomainAllowedForChannel matches exact domain and subdomains', () => {
     assert.equal(isDomainAllowedForChannel(new URL('https://other.org/post-1'), {}).allowed, true);
 });
 
-test('verifyManualPublicationUrl enforces domain match, blocks private DNS, and extracts title/canonical', async () => {
+test('verifyManualPublicationUrl enforces domain match, blocks private DNS, and extracts title/canonical', async (t) => {
     await assert.rejects(
         () => verifyManualPublicationUrl('https://wrong.example/post', { allowed_domain: 'tproger.ru' }),
         /\[PERMALINK_DOMAIN_MISMATCH\]/
@@ -48,16 +49,13 @@ test('verifyManualPublicationUrl enforces domain match, blocks private DNS, and 
         /\[UNSAFE_PUBLIC_URL\]/
     );
 
+    stubHttps(t, { body: '<html><head><title>Test Post Title</title><link rel="canonical" href="https://blog.example.com/test-post" /></head><body>ok</body></html>', type: 'text/html; charset=utf-8' });
     const verified = await verifyManualPublicationUrl(
         'https://tproger.ru/articles/test-post',
         { profile_url: 'https://tproger.ru/author/demo' },
         {
             probeHttp: true,
             lookupImpl: async () => [{ address: '93.184.216.34' }],
-            fetchImpl: async () => new Response(
-                '<html><head><title>Test Post Title</title><link rel="canonical" href="https://blog.example.com/test-post" /></head><body>ok</body></html>',
-                { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } }
-            ),
         }
     );
     assert.equal(verified.domainMatched, true);
@@ -98,16 +96,13 @@ test('parseFeedEntries and matchFeedEntriesToPendingTasks handle RSS 2.0 and Ato
     assert.equal(matches[0].confidence, 'high');
 });
 
-test('discoverChannelRssMatches validates rss_url and returns read-only candidate matches', async () => {
+test('discoverChannelRssMatches validates rss_url and returns read-only candidate matches', async (t) => {
+    stubHttps(t, { body: '<rss><channel><item><title>Engineering Notes &amp; Queues</title><link>https://blog.example.com/eng</link></item></channel></rss>', type: 'application/xml' });
     const result = await discoverChannelRssMatches(
         { rss_url: 'https://blog.example.com/rss.xml' },
         [{ id: 20, title: 'Engineering Notes & Queues', draft_text: null }],
         {
             lookupImpl: async () => [{ address: '93.184.216.34' }],
-            fetchImpl: async () => new Response(
-                '<rss><channel><item><title>Engineering Notes &amp; Queues</title><link>https://blog.example.com/eng</link></item></channel></rss>',
-                { status: 200, headers: { 'content-type': 'application/xml' } }
-            ),
         }
     );
     assert.equal(result.scannedEntries, 1);

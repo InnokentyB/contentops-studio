@@ -56,12 +56,13 @@ function resolveNativeLink(value: unknown): TelegramStoryNativeLink | undefined 
 
 export function resolveTelegramStoryFrames(task: unknown): TelegramStoryFrame[] | null {
     const item = asRecord(task);
-    if (item.visual_placement !== 'story' || !Array.isArray(item.image_assets)) {
-        return null;
-    }
+    if (item.visual_placement !== 'story') return null;
+    const selected = asRecord(item.selected_asset);
+    const selectedProvenance = asRecord(selected.provenance);
+    const selectedAssetId = item.selected_asset_id;
+    const assets: unknown[] = Array.isArray(item.image_assets) ? item.image_assets : [];
     const acceptedRevision = item.accepted_revision;
-    const candidates = item.image_assets.filter((raw) => {
-        const asset = asRecord(raw);
+    const candidates = assets.map(asRecord).filter(asset => {
         const provenance = asRecord(asset.provenance);
         const sequenceKey = typeof provenance.sequence_key === 'string' ? provenance.sequence_key.trim() : '';
         const frameCount = Number(provenance.frame_count);
@@ -72,27 +73,37 @@ export function resolveTelegramStoryFrames(task: unknown): TelegramStoryFrame[] 
             && Number.isInteger(frameCount)
             && frameCount > 1;
     });
-    if (candidates.length === 0) {
+    const expectsSequence = Boolean(selectedProvenance.sequence_key) || Number(selectedProvenance.frame_count) > 1;
+    if (candidates.length === 0 && !expectsSequence) {
         return null;
     }
 
-    const selectedAssetId = item.selected_asset_id;
-    const selectedCandidate = candidates.find((raw) => asRecord(raw).id === selectedAssetId);
-    const sequenceKey = String(asRecord(asRecord(selectedCandidate ?? candidates[0]).provenance).sequence_key).trim();
+    const matches = candidates.filter(asset => asset.id === selectedAssetId);
+    const candidate = matches[0];
+    const binding = asRecord(candidate?.provenance);
+    const sequenceKey = String(binding.sequence_key).trim();
+    if (matches.length !== 1 || (item.selected_asset !== undefined && (
+        selected.id !== selectedAssetId || selected.status !== 'approved' || selected.placement !== 'story'
+        || selected.content_revision !== candidate.content_revision || selected.file_url !== candidate.file_url
+        || String(selectedProvenance.sequence_key).trim() !== sequenceKey
+        || selectedProvenance.frame_index !== binding.frame_index || selectedProvenance.frame_count !== binding.frame_count
+        || asRecord(selectedProvenance.planner_storage).sha256 !== asRecord(binding.planner_storage).sha256
+    ))) {
+        throw new Error('[TELEGRAM_STORY_SEQUENCE_PACKAGE_CHANGED] Select an approved frame in the accepted sequence and review the package before retrying.');
+    }
     const scoped = candidates
-        .filter((raw) => String(asRecord(asRecord(raw).provenance).sequence_key).trim() === sequenceKey)
+        .filter(asset => String(asRecord(asset.provenance).sequence_key).trim() === sequenceKey)
         .sort((left, right) => (
-            Number(asRecord(asRecord(left).provenance).frame_index)
-            - Number(asRecord(asRecord(right).provenance).frame_index)
+            Number(asRecord(left.provenance).frame_index)
+            - Number(asRecord(right.provenance).frame_index)
         ));
 
-    const expectedCount = Number(asRecord(asRecord(scoped[0]).provenance).frame_count);
+    const expectedCount = Number(binding.frame_count);
     if (!Number.isInteger(expectedCount) || expectedCount < 2 || scoped.length !== expectedCount) {
         throw new Error('[TELEGRAM_STORY_SEQUENCE_INCOMPLETE] Story sequence is missing one or more approved frames');
     }
 
-    return scoped.map((raw, index): TelegramStoryFrame => {
-        const asset = asRecord(raw);
+    return scoped.map((asset, index): TelegramStoryFrame => {
         const provenance = asRecord(asset.provenance);
         const storage = asRecord(provenance.planner_storage);
         const order = index + 1;

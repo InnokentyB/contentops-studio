@@ -11,6 +11,7 @@ import workQueueService from '../../services/work_queue.service';
 import { CreateChannelSchema } from '../../schemas/routes.schema';
 import { listPlatformCatalog } from '../../services/platform_catalog';
 import { discoverChannelRssMatches } from '../../services/manual_reconciliation_verifier';
+import { rssDiscoveryDiagnostic } from '../../services/rss_discovery_diagnostics';
 import {protectLinkedInConnectionConfig,LinkedInConnectionFieldsProtected} from '../../services/linkedin_connection_config_guard';
 import {
     sanitizeChannelConfig,
@@ -275,7 +276,6 @@ export default async function projectChannelsRoutes(fastify: FastifyInstance) {
         }
     });
 
-    // Delete channel
     fastify.post('/api/projects/:id/channels/:channelId/discover-rss-matches', async (request, reply) => {
         const user = (request as unknown as { user: AuthenticatedUser }).user;
         const { id, channelId } = request.params as { id: string; channelId: string };
@@ -312,8 +312,9 @@ export default async function projectChannelsRoutes(fastify: FastifyInstance) {
                 matches: discovery.matches
             };
         } catch (error: unknown) {
-            const message = error instanceof Error ? error.message : 'RSS discovery failed';
-            return reply.code(400).send({ error: message });
+            const diagnostic = rssDiscoveryDiagnostic(error);
+            request.log.warn({ code: diagnostic.code, retryAllowed: diagnostic.retryAllowed }, 'RSS discovery failed');
+            return reply.code(400).send(diagnostic);
         }
     });
 

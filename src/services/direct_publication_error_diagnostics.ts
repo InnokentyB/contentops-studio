@@ -6,6 +6,7 @@ type Entry = readonly [field: string, message: string, action: string];
 const reconcile = 'Reconcile the existing attempt and provider evidence with the project owner. Do not resend, change the idempotency key or bypass the existing attempt.';
 const adapter = 'Use the documented Planner command and registered independent adapter. Keep the task blocked if unavailable and request engineering repair; browser, API and manual fallback are forbidden.';
 const catalog: Record<string, Entry> = {
+    TELEGRAM_STORY_SEQUENCE_PACKAGE_CHANGED: ['selected_asset', 'The approved story sequence does not match the selected frame or its package.', 'Check the selected asset, revision, frame order and storage binding. Review the corrected package and reconcile prior attempts before retrying.'],
     PUBLICATION_PRINCIPAL_REQUIRED: ['principal', 'This governed publication has no authenticated operator identity.', 'Reconnect using the scoped Owner or Publisher profile and inspect the existing task. Actor arguments cannot supply authority.'],
     PUBLICATION_PRINCIPAL_INVALID: ['principal', 'The authenticated publication identity is inconsistent.', 'Reconnect using a valid scoped project credential and ask engineering to inspect the identity binding.'],
     PUBLICATION_PRINCIPAL_SCOPE_MISMATCH: ['project', 'The selected project differs from the authenticated profile scope.', 'Select the project bound to this profile or reconnect with the intended project profile. Do not alter actor arguments.'],

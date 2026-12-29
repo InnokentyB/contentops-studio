@@ -222,6 +222,13 @@ function createDeps(client: Prisma.TransactionClient | typeof prisma): UnifiedPu
         },
         async dispatch(task, idempotencyKey,actorId): Promise<UnifiedDispatchOutcome> {
             if (!task.channel) throw Error('[CHANNEL_INACTIVE]');
+            if (resolveEffectiveTransport(task.channel).transport === 'manual_handoff') {
+                return {
+                    outcome: 'blocked', reason: 'MANUAL_HANDOFF_REQUIRED', retryAllowed: false,
+                    message: 'The channel requires manual handoff. No automated request was sent.',
+                    remediation: 'Review the handoff pack with the owner and reconcile any previous attempts before proceeding.',
+                };
+            }
             if (task.channel.type === 'vk') {
                 try {
                     const res = await deliverVkViaRemoteAdapter({
