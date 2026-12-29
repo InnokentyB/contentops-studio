@@ -50,6 +50,8 @@ export interface UnifiedDispatchOutcome {
     factId?: number;
     reason?: string;
     retryAllowed?: boolean;
+    receipt_verified?:boolean;
+    operatorDiagnostic?:{code:string;summary:string;actions:string[];retryAllowed:false;reconciliationOnly:true;guardFailures?:ReadonlyArray<{code:string;summary:string}>};
 }
 
 export interface UnifiedPublicationDeps {
@@ -68,7 +70,8 @@ export interface UnifiedPublicationDeps {
         after_state: Record<string, unknown>;
     }): Promise<void>;
     listAttempts(projectId: number, taskId: number): Promise<UnifiedAttemptRecord[]>;
-    dispatch(task: UnifiedTaskRecord, idempotencyKey: string): Promise<UnifiedDispatchOutcome>;
+    dispatch(task: UnifiedTaskRecord, idempotencyKey: string,actorId?:string): Promise<UnifiedDispatchOutcome>;
+    reconcileDzenRemote?(task:UnifiedTaskRecord,actorId:string):Promise<UnifiedDispatchOutcome & {state:string}>;
     recordManualReconciliation(projectId: number, taskId: number, permalink: string): Promise<{ id: number; permalink: string | null }>;
     buildHandoffPack?(task: UnifiedTaskRecord): unknown;
     reconcileRemoteAbsent?(task: UnifiedTaskRecord): Promise<{ resolved: boolean; previousState: string | null }>;
@@ -216,7 +219,7 @@ export async function publishPublication(
     if (attempts.some((a) => a.status === 'uncertain' && a.failure_stage !== 'before_submit')) {
         return { outcome: 'uncertain_after_submit' as const, retryAllowed: false, reason: 'RECONCILIATION_REQUIRED' };
     }
-    return deps.dispatch(task, args.idempotencyKey);
+    return deps.dispatch(task, args.idempotencyKey,requirePrincipal(principal,args.projectId).actorId);
 }
 
 export async function reconcilePublication(
@@ -228,6 +231,10 @@ export async function reconcilePublication(
     const owner = await requireOwner(deps, args.projectId, principal);
     const task = await deps.getTask(args.projectId, args.taskId);
     if (!task) throw Error('[TASK_NOT_FOUND]');
+    if(['dzen','zen','zen_article'].includes(task.channel?.type??'')&&deps.reconcileDzenRemote&&!args.confirmedAbsent&&!args.confirmedPermalink){
+        if(task.publication_fact?.outcome==='published')return{state:'ALREADY_PUBLISHED' as const,retryAllowed:false,factId:task.publication_fact.id,permalink:task.publication_fact.permalink};
+        return deps.reconcileDzenRemote(task,owner.actorId);
+    }
     if(args.verifyExisting){
         if(task.publication_fact?.outcome==='published')return{state:'ALREADY_PUBLISHED' as const,retryAllowed:false,factId:task.publication_fact.id,permalink:task.publication_fact.permalink};
         if(!args.traceId||!deps.reconcileVerifiedRemote)throw Error('[VK_VERIFICATION_UNAVAILABLE]');

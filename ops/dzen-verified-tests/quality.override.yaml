@@ -1,0 +1,5 @@
+services:
+  quality:
+    image: planner-dzen-quality:node24
+  build-check:
+    image: planner-dzen-build-check:node24

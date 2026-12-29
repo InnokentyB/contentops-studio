@@ -16,6 +16,7 @@ import {
 import { asToolResult, EXTERNAL_PUBLICATION_ANNOTATIONS, INTERNAL_MUTATION_ANNOTATIONS } from './common';
 import {vkAbsenceRecoveryError} from '../../services/vk_absence_recovery';
 import {nativeVerificationDiagnostic} from '../../services/vk_native_verification_diagnostics';
+import {DzenGuardError} from '../../services/dzen_verification_contract';
 
 function safeCode(error: unknown): string {
     const msg = error instanceof Error ? error.message : '';
@@ -26,8 +27,14 @@ function safeCode(error: unknown): string {
 function wrap(work: () => Promise<object>) {
     return work().then(
         (res) => asToolResult({ ...res }),
-        (err: unknown) => ({ ...asToolResult(vkAbsenceRecoveryError(err) ?? nativeVerificationDiagnostic(err) ?? { error: safeCode(err) }), isError: true })
+        (err: unknown) => ({ ...asToolResult(vkAbsenceRecoveryError(err) ?? nativeVerificationDiagnostic(err) ?? dzenFailure(err) ?? { error: safeCode(err) }), isError: true })
     );
+}
+function dzenFailure(error:unknown){
+    const code=safeCode(error);if(!code.startsWith('DZEN_'))return null;
+    return{error:code,message:'A Dzen prerequisite or original-attempt verification check failed.',retryAllowed:false,
+        actions:['Inspect the current accepted package with ba_prepare_publication.','For a retained started or uncertain attempt, use ba_reconcile_publication with the same project/task and omit a manual permalink; never resend.'],
+        ...(error instanceof DzenGuardError?{guardFailures:error.failures}:{})};
 }
 
 /** Unified 4-tool publication permission and execution surface across all channels. */
@@ -61,7 +68,7 @@ export function registerUnifiedPublicationTools(
     }, async (args) => wrap(async () => publishPublication(args, principal, await getDeps())));
 
     server.registerTool('ba_reconcile_publication', {
-        description: 'Inspect/reconcile without resend. Owner confirmedAbsent=true completes registered VK absence reconciliation and returns the unchanged package for a fresh owner release only after protected recovery; it never sends. For an original uncertain VK Clip use verifyExisting=true and original traceId; optional confirmedPermalink is only an observation hint. A real fact is written only on an exact retained original upload identity match; otherwise retryAllowed=false and no fact. Never combine verification with confirmedAbsent.',
+        description: 'Inspect/reconcile without resend. Dzen uses projectId/taskId only: the registered adapter reads the retained original object and records a real canonical fact only from native proof bound to the accepted package; no Submit or manual URL substitution. Owner confirmedAbsent=true completes registered VK absence reconciliation only after protected recovery. For an original uncertain VK Clip use verifyExisting=true and original traceId; optional confirmedPermalink is only an observation hint. A real fact requires exact retained original identity; otherwise retryAllowed=false. Never combine verification with confirmedAbsent.',
         annotations: {...INTERNAL_MUTATION_ANNOTATIONS,openWorldHint:true},
         inputSchema: reconcilePublicationInput,
     }, async (args) => wrap(async () => reconcilePublication(args, principal, await getDeps())));

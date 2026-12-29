@@ -1,0 +1,3 @@
+const fs=require('node:fs'),path=require('node:path'),ts=require('typescript');
+const root=process.env.SOURCE_ROOT||'/workspace/src',out=process.env.BUILD_DIST||'/tmp/dzen-build/dist';
+function walk(dir){for(const e of fs.readdirSync(dir,{withFileTypes:true})){const p=path.join(dir,e.name);if(e.isDirectory())walk(p);else if(p.endsWith('.ts')&&!p.endsWith('.d.ts')){const r=ts.transpileModule(fs.readFileSync(p,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,esModuleInterop:true}});const target=path.join(out,path.relative(root,p)).replace(/\.ts$/,'.js');fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,r.outputText);}}}walk(root);

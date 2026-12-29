@@ -1,0 +1,80 @@
+name: planner-dzen-verified-tests
+services:
+  red:
+    image: europe-west4-docker.pkg.dev/content-ops-migration/planner-test/planner-runtime@sha256:54bdeace5056d5c5731d5e1a700dcfc934b8b1e75f33090e38b2359c87100d6b
+    platform: linux/amd64
+    user: "1000:1000"
+    init: true
+    restart: "no"
+    network_mode: none
+    read_only: true
+    tmpfs: ["/tmp:rw,nosuid,nodev,size=128m,mode=1777"]
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 128
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes: ["../..:/workspace:ro"]
+    entrypoint: [node]
+    command: [--test, /workspace/tests/tdpd/dzen-verified-receipt.test.cjs]
+    logging:
+      driver: json-file
+      options: {max-size: "5m", max-file: "2"}
+  focused:
+    image: ${PLANNER_DZEN_TEST_IMAGE:-planner-policy-build-check:node24}
+    platform: linux/amd64
+    user: "1000:1000"
+    init: true
+    restart: "no"
+    network_mode: none
+    read_only: true
+    working_dir: /workspace
+    tmpfs: ["/tmp:rw,nosuid,nodev,size=512m,mode=1777"]
+    environment:
+      NODE_PATH: /opt/planner/node_modules
+      HOME: /tmp
+      PLANNER_DIST: /tmp/dzen-build/dist
+      RPD_DIST: /tmp/dzen-build/rpd-dist
+    mem_limit: 2g
+    cpus: 2.0
+    pids_limit: 256
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ../..:/workspace:ro
+    command: [sh, -c, "node ops/dzen-verified-tests/compile.cjs && node --test tests/tdpd/dzen-verified-receipt.test.cjs tests/tdpd/dzen-verified-lifecycle.test.cjs"]
+    logging:
+      driver: json-file
+      options: {max-size: "5m", max-file: "2"}
+  synthetic-db:
+    extends:
+      file: ../publication-tests/compose.yaml
+      service: synthetic-db
+  provider:
+    extends: focused
+    environment:
+      RPD_DIST: /opt/planner/rpd-dist
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=512m,mode=1777
+      - /opt/planner/rpd-dist:rw,nosuid,nodev,size=64m,mode=1777
+      - /fault:rw,nosuid,nodev,size=1m,mode=1777
+    command: [node, /workspace/ops/dzen-verified-tests/provider-check.cjs]
+  postgres:
+    image: ${PLANNER_DZEN_TEST_IMAGE:-planner-policy-build-check:node24}
+    extends:
+      file: ../publication-tests/compose.yaml
+      service: tests
+    environment:
+      PLANNER_DIST: /opt/planner/dist
+      TELEGRAM_BOT_TOKEN: synthetic-only-not-a-real-token
+      SUPABASE_URL: https://example.supabase.co
+      SUPABASE_KEY: synthetic-only
+      BACKGROUND_JOBS_ENABLED: "false"
+      QUEUE_WORKERS_ENABLED: "false"
+      ENABLE_INLINE_PUBLICATION_SCHEDULER: "false"
+    command: [node, --test, --test-concurrency=1, /workspace/tests/tdpd/dzen-verified-postgres.test.cjs]
+networks:
+  synthetic:
+    internal: true
+    ipam:
+      config: [{subnet: 10.254.159.0/28}]

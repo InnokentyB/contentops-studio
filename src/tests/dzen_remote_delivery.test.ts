@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {dzenTextHash} from '../services/dzen_verification_contract';
 import {
     deliverDzenViaRemoteAdapter,
     extractNormalizedDzenAccountId,
@@ -41,6 +42,7 @@ test('deliverDzenViaRemoteAdapter sends planner-delivery/1 article packet and va
     let capturedHeaders: Record<string, string> = {};
     let capturedBody = '';
     const objectId = '674f1234abcd5678ef901234';
+    const publicUrl = `https://dzen.ru/a/${Buffer.from(objectId,'hex').toString('base64url')}`;
 
     const fetchImpl: typeof fetch = async (input, init) => {
         capturedUrl = String(input);
@@ -55,8 +57,11 @@ test('deliverDzenViaRemoteAdapter sends planner-delivery/1 article packet and va
                 generation: parsed.binding.generation,
                 packageDigest: parsed.binding.packageDigest,
                 objectId,
-                publicUrl: `https://dzen.ru/a/${objectId}`,
+                publicUrl,
                 publishedAt: '2026-12-02T23:10:00.000Z',
+                verification:{protocol:'dzen-native-publication/1',accountId:parsed.binding.accountId,objectId,publicUrl,
+                    titleSha256:dzenTextHash(parsed.payload.title),bodySha256:dzenTextHash(parsed.payload.text),mediaSha256:parsed.payload.imageSha256,
+                    observedAt:'2026-12-02T23:10:00.000Z',timestampBasis:'confirmation_time',accountBasis:'native_public_author'},
             },
         }), { status: 200, headers: { 'content-type': 'application/json' } });
     };
@@ -69,6 +74,7 @@ test('deliverDzenViaRemoteAdapter sends planner-delivery/1 article packet and va
         title: 'Test Dzen Article',
         text: 'Article body text',
         imageUrl: 'https://pub-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.r2.dev/cover.png',
+        imageSha256:'a'.repeat(64),
         idempotencyKey: 'dzen-test-key-1',
         revision: 3,
     }, { env: VALID_ENV, fetchImpl, nowMs: () => Date.parse('2026-12-02T23:10:00.000Z') });
@@ -77,7 +83,7 @@ test('deliverDzenViaRemoteAdapter sends planner-delivery/1 article packet and va
     assert.equal(capturedHeaders.authorization, `Bearer ${VALID_ENV.DZEN_DELIVERY_BEARER_TOKEN}`);
     const sent = JSON.parse(capturedBody);
     assert.equal(sent.protocol, 'planner-delivery/1');
-    assert.equal(sent.operation, 'deliver');
+    assert.equal(sent.operation, 'deliver_verified');
     assert.equal(sent.binding.provider, 'dzen');
     assert.equal(sent.binding.accountId, VALID_ENV.DZEN_DELIVERY_ACCOUNT_ID);
     assert.equal(sent.payload.placement, 'article');
@@ -85,7 +91,7 @@ test('deliverDzenViaRemoteAdapter sends planner-delivery/1 article packet and va
     assert.equal(sent.payload.text, 'Article body text');
     assert.equal(result.adapter, 'dzen');
     assert.equal(result.deliveryMethod, 'dzen_remote_adapter');
-    assert.equal(result.publishedLink, `https://dzen.ru/a/${objectId}`);
+    assert.equal(result.publishedLink, publicUrl);
     assert.equal(result.metrics.dzen_object_id, objectId);
 });
 
@@ -161,6 +167,6 @@ test('deliverDzenViaRemoteAdapter distinguishes failed_before_submit and fails c
                 receipt: { objectId: 'abc123', publicUrl: 'https://evil.example/a/abc123' },
             }), { status: 200 }),
         }),
-        /DZEN_REMOTE_DELIVERY_RECEIPT_INVALID/,
+        /DZEN_REMOTE_(?:DELIVERY_RECEIPT_INVALID|VERIFICATION_REQUIRED)/,
     );
 });

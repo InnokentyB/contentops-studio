@@ -1,0 +1,4 @@
+ARG BASE_IMAGE=europe-west4-docker.pkg.dev/content-ops-migration/planner-test/planner-runtime@sha256:54bdeace5056d5c5731d5e1a700dcfc934b8b1e75f33090e38b2359c87100d6b
+FROM ${BASE_IMAGE}
+# Context contains only allowlisted, strictly compiled modules; no credentials or runtime data.
+COPY --chown=1000:1000 planner-release/ /app/dist/
