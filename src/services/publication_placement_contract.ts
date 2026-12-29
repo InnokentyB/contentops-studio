@@ -1,26 +1,21 @@
 import publicationAdapterService from './publication_adapter.service';
+import { defaultPlacementsMap, normalizePlatformType } from './platform_catalog';
 
-const DEFAULT_PLACEMENTS: Record<string, string[]> = {
-    habr: ['article_cover'],
-    vc: ['article_cover'],
-    dzen: ['article_cover', 'feed'],
-    medium: ['article_cover'],
-    devto: ['article_cover'],
-    site: ['article_cover'],
-    setka: ['feed'],
-    telegram: ['feed', 'story'],
-    telegram_chat: ['feed', 'story'],
-    vk: ['feed', 'story', 'article_cover', 'video_cover', 'clip'],
-    linkedin: ['feed', 'carousel'],
-    threads: ['feed'],
-    x: ['feed'],
-    ok: ['feed'],
-    tenchat: ['feed'],
-    facebook: ['feed'],
-    instagram: ['feed', 'story', 'reel'],
-    email: ['body'],
-    video: ['video_cover']
-};
+const DEFAULT_PLACEMENTS: Record<string, string[]> = typeof defaultPlacementsMap === 'function'
+    ? defaultPlacementsMap()
+    : {
+        telegram: ['feed', 'story', 'album'], telegram_chat: ['feed', 'story', 'album'],
+        vk: ['feed', 'story', 'clip', 'article_cover', 'video_cover'],
+        dzen: ['feed', 'article_cover'], dzen_article: ['article_cover'],
+        zen: ['feed', 'article_cover'], zen_article: ['article_cover'],
+        threads: ['feed'], linkedin: ['feed'], x: ['feed'], setka: ['feed'],
+        devto: ['article_cover'], habr: ['article_cover'], vc: ['article_cover'], ok: ['feed'],
+        tproger: ['article_cover'], substack: ['article_cover'], medium: ['article_cover'],
+        blog: ['article_cover'], site: ['article_cover'],
+        youtube: ['video_cover', 'short'], instagram: ['feed', 'story', 'reel'],
+        tiktok: ['video_cover', 'short'], hackernews: ['feed'], facebook: ['feed'],
+        email: ['article_cover'], video: ['video_cover'],
+    };
 
 export type PublicationPlacementAssetContract = {
     placement: string;
@@ -51,11 +46,7 @@ export function publicationPlacementAssetContract(
 }
 
 function placementPlatform(type:string):string {
-    const normalized=type.trim().toLowerCase();
-    if(normalized==='zen')return 'dzen';
-    if(normalized==='habr_article')return 'habr';
-    if(normalized==='vc_article')return 'vc';
-    return normalized==='odnoklassniki'?'ok':normalized;
+    return typeof normalizePlatformType === 'function' ? normalizePlatformType(type) : type.trim().toLowerCase();
 }
 
 function declaredPlacements(type:string):string[] {
@@ -203,7 +194,57 @@ function basePlacementAssetContract(
             transport: { materialization: 'feed_post', connector_authority: 'configured' }
         };
     }
-    if (['medium', 'devto'].includes(normalizedType) && placement === 'article_cover') {
+    if (['telegram', 'telegram_chat'].includes(normalizedType) && placement === 'album') {
+        return {
+            placement,
+            artifact_kind: 'feed',
+            dimensions: { width: 1080, height: 1350, aspect_ratio: '4:5' },
+            safe_area: { unit: 'px', top: 108, right: 86, bottom: 108, left: 86 },
+            accepted_mime_types: ['image/png', 'image/jpeg'],
+            poll: { supported: false, configuration_mode: 'not_applicable', render_in_asset: false },
+            transport: { materialization: 'feed_post', connector_authority: 'configured' }
+        };
+    }
+    if (['youtube', 'tiktok'].includes(normalizedType) && placement === 'short') {
+        return {
+            placement,
+            artifact_kind: 'clip',
+            dimensions: { width: 1080, height: 1920, aspect_ratio: '9:16' },
+            safe_area: null,
+            accepted_mime_types: ['video/mp4'],
+            poll: { supported: false, configuration_mode: 'not_applicable', render_in_asset: false },
+            transport: { materialization: 'clip', connector_authority: 'manual_only' }
+        };
+    }
+    if (['youtube', 'tiktok'].includes(normalizedType) && placement === 'video_cover') {
+        return {
+            placement,
+            artifact_kind: 'video',
+            dimensions: { width: 1280, height: 720, aspect_ratio: '16:9' },
+            safe_area: null,
+            accepted_mime_types: ['image/png', 'image/jpeg'],
+            poll: { supported: false, configuration_mode: 'not_applicable', render_in_asset: false },
+            transport: { materialization: 'video', connector_authority: 'manual_only' }
+        };
+    }
+    if (normalizedType === 'devto' && placement === 'article_cover') {
+        const cfg = channel.config !== null && typeof channel.config === 'object' && !Array.isArray(channel.config)
+            ? (channel.config as Record<string, unknown>)
+            : {};
+        const raw = cfg.raw_account !== null && typeof cfg.raw_account === 'object' && !Array.isArray(cfg.raw_account)
+            ? (cfg.raw_account as Record<string, unknown>)
+            : {};
+        const hasKey = Boolean(cfg.api_key || cfg.api_key_encrypted || raw.api_key || raw.api_key_encrypted);
+        return {
+            placement,
+            artifact_kind: 'article_cover',
+            dimensions: { width: 1200, height: 630, aspect_ratio: '1.91:1' },
+            safe_area: { unit: 'px', top: 63, right: 120, bottom: 63, left: 120 },
+            poll: { supported: false, configuration_mode: 'not_applicable', render_in_asset: false },
+            transport: { materialization: 'article', connector_authority: hasKey ? 'configured' : 'manual_only' }
+        };
+    }
+    if (['medium', 'tproger', 'substack', 'tilda', 'indiehackers'].includes(normalizedType) && placement === 'article_cover') {
         return {
             placement,
             artifact_kind: 'article_cover',

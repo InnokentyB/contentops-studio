@@ -1,6 +1,3 @@
-import fs from 'fs';
-import path from 'path';
-
 interface VCConfig {
     access_token?: string; // X-Device-Token
     subsite_id?: string;
@@ -17,15 +14,28 @@ interface VCOsnovaResponse {
     };
 }
 
+interface VCWebhookResponse {
+    url?: unknown;
+    published_url?: unknown;
+}
+
+function parseVerifiedHttpsUrl(raw: unknown): string | null {
+    if (typeof raw !== 'string') return null;
+    const trimmed = raw.trim();
+    if (!trimmed || /mock-/i.test(trimmed)) return null;
+    try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
+        return parsed.toString();
+    } catch {
+        return null;
+    }
+}
+
 class VCService {
     /**
-     * Publishes a post/article to VC.ru via the Osnova API or custom webhook.
-     * @param config The VC.ru configuration options (access token, subsite ID, webhook URL)
-     * @param text The post content/body text
-     * @param imageUrl Optional URL of the image to associate
-     * @param title Optional title of the post (defaults to 'Без названия')
-     * @returns A promise resolving to the published post URL (or mock URL if direct credentials are not provided)
-     * @throws Error if the direct Osnova API request fails when credentials (access token and subsite ID) are provided
+     * Publishes a post/article to VC.ru via the Osnova API or a verified HTTPS webhook.
+     * Fails closed when neither transport is configured.
      */
     async publishPost(
         config: VCConfig,
@@ -34,45 +44,8 @@ class VCService {
         title?: string
     ): Promise<string> {
         const postTitle = title || 'Без названия';
-        const timestamp = Date.now();
-        const mockUrl = `https://vc.ru/mock-${timestamp}`;
 
-        const publicationPayload = {
-            title: postTitle,
-            text,
-            imageUrl: imageUrl || null,
-            subsite_id: config.subsite_id || 'personal',
-            published_at: new Date().toISOString(),
-            mock_url: mockUrl
-        };
-
-        // 1. Log locally
-        try {
-            const logsDir = path.join(process.cwd(), 'logs');
-            await fs.promises.mkdir(logsDir, { recursive: true });
-            const logPath = path.join(logsDir, 'vc_publications.log');
-            await fs.promises.appendFile(logPath, `${JSON.stringify(publicationPayload)}\n---\n`);
-        } catch (logErr: unknown) {
-            console.error('[VCService] Failed to log publication locally:', logErr);
-        }
-
-        // 2. Webhook forwarding
-        if (config.webhook_url) {
-            try {
-                const response = await fetch(config.webhook_url, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(publicationPayload)
-                });
-                if (!response.ok) {
-                    console.warn(`[VCService] Webhook returned status ${response.status}: ${await response.text()}`);
-                }
-            } catch (webhookErr: unknown) {
-                console.error('[VCService] Webhook delivery failed:', webhookErr);
-            }
-        }
-
-        // 3. Attempt direct API request if credentials exist
+        // 1. Attempt direct API request if credentials exist
         if (config.access_token && config.subsite_id) {
             try {
                 const response = await fetch('https://api.vc.ru/v1.9/entry/create', {
@@ -108,7 +81,32 @@ class VCService {
             }
         }
 
-        return mockUrl;
+        // 2. Webhook forwarding requiring a verified HTTPS publication URL
+        if (config.webhook_url) {
+            const publicationPayload = {
+                title: postTitle,
+                text,
+                imageUrl: imageUrl || null,
+                subsite_id: config.subsite_id || 'personal',
+                published_at: new Date().toISOString()
+            };
+            const response = await fetch(config.webhook_url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(publicationPayload)
+            });
+            if (!response.ok) {
+                throw new Error(`[VC_WEBHOOK_FAILED] VC webhook returned status ${response.status}`);
+            }
+            const data = (await response.json().catch(() => null)) as VCWebhookResponse | null;
+            const verifiedUrl = parseVerifiedHttpsUrl(data?.url ?? data?.published_url);
+            if (!verifiedUrl) {
+                throw new Error('[VC_PUBLICATION_URL_MISSING] VC webhook did not return a valid HTTPS publication URL');
+            }
+            return verifiedUrl;
+        }
+
+        throw new Error('[VC_CONNECTOR_UNAVAILABLE] VC.ru direct publication requires configured API credentials or a verified webhook; use manual handoff instead.');
     }
 }
 

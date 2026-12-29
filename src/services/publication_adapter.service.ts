@@ -1,4 +1,5 @@
 import { validateLinkedInNativeText, type LinkedInContentValidation } from './linkedin_content_contract';
+import { getPlatformSpec } from './platform_catalog';
 
 export type PublicationAction = {
     id: string;
@@ -48,8 +49,17 @@ class PublicationAdapterService {
         if (['zen', 'zen_article', 'dzen'].includes(platform)) {
             return Boolean(account.cookies || account.cookies_encrypted);
         }
+        if (platform === 'devto') {
+            return Boolean(account.api_key || account.api_key_encrypted);
+        }
+        if (['habr', 'habr_article'].includes(platform)) {
+            return Boolean(account.cookies || account.cookies_encrypted || account.webhook_url);
+        }
+        if (['vc', 'vc_article'].includes(platform)) {
+            return Boolean(((account.access_token || account.api_key) && account.subsite_id) || account.webhook_url);
+        }
         if (platform === 'linkedin') return usesExplicitLinkedInApi(account);
-        return ['telegram', 'vk', 'reddit', 'tilda', 'ok', 'odnoklassniki', 'habr', 'habr_article', 'vc', 'vc_article', 'threads'].includes(platform);
+        return ['telegram', 'vk', 'reddit', 'tilda', 'ok', 'odnoklassniki', 'threads'].includes(platform);
     }
 
     prefersAutomaticExecution(account: PublicationAccount) {
@@ -109,7 +119,7 @@ class PublicationAdapterService {
                 api_publish: account.cms_api_enabled === true
                     || this.supportsDirectExecution(account),
                 browser_publish: browserAssistedLinkedIn,
-                manual_handoff: account.platform === 'linkedin' || account.platform === 'medium' || account.platform === 'indiehackers' || account.platform === 'reddit' || account.platform === 'threads',
+                manual_handoff: getPlatformSpec(String(account.platform || ''))?.manualHandoffSupported === true,
                 analytics_supported: account.platform === 'linkedin' || account.platform === 'reddit' || account.platform === 'google_search_console' || account.platform === 'threads',
                 auto_canvas_generation: account.planner_generation_mode === 'auto_canvas'
             },

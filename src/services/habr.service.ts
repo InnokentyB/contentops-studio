@@ -1,6 +1,3 @@
-import fs from 'fs';
-import path from 'path';
-
 interface HabrConfig {
     api_token?: string;
     webhook_url?: string;
@@ -8,11 +5,28 @@ interface HabrConfig {
     cookies?: string;
 }
 
+interface WebhookPublishResponse {
+    url?: unknown;
+    published_url?: unknown;
+}
+
+function parseVerifiedHttpsUrl(raw: unknown): string | null {
+    if (typeof raw !== 'string') return null;
+    const trimmed = raw.trim();
+    if (!trimmed || /mock-/i.test(trimmed)) return null;
+    try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
+        return parsed.toString();
+    } catch {
+        return null;
+    }
+}
+
 class HabrService {
     /**
      * Publishes a post/article to Habr.
-     * Since the public write API is closed, this service writes to a local log file,
-     * calls Puppeteer if cookies are provided, or forwards to webhook.
+     * Fails closed unless cookies (Puppeteer) or a verified HTTPS webhook are configured.
      */
     async publishPost(
         config: HabrConfig,
@@ -21,8 +35,6 @@ class HabrService {
         title?: string
     ): Promise<string> {
         const postTitle = title || 'Без названия';
-        const timestamp = Date.now();
-        const mockUrl = `https://habr.com/ru/post/mock-${timestamp}/`;
 
         // 0. Use Puppeteer automation if cookies are configured
         if (config.cookies) {
@@ -34,51 +46,41 @@ class HabrService {
                     text,
                     imageUrl
                 );
-            } catch (err: any) {
+            } catch (err: unknown) {
                 console.error('[HabrService] Puppeteer publication failed:', err);
                 throw err;
             }
         }
 
-        const publicationPayload = {
-            title: postTitle,
-            body: text,
-            imageUrl: imageUrl || null,
-            hub_ids: config.hub_ids || [],
-            published_at: new Date().toISOString(),
-            mock_url: mockUrl
-        };
-
-        // 1. Log locally
-        try {
-            const logsDir = path.join(process.cwd(), 'logs');
-            await fs.promises.mkdir(logsDir, { recursive: true });
-            const logPath = path.join(logsDir, 'habr_publications.log');
-            await fs.promises.appendFile(logPath, `${JSON.stringify(publicationPayload)}\n---\n`);
-        } catch (logErr: unknown) {
-            console.error('[HabrService] Failed to log publication locally:', logErr);
-        }
-
-        // 2. Optional webhook forwarding
+        // 1. Optional webhook forwarding requiring a verified HTTPS publication URL
         if (config.webhook_url) {
-            try {
-                const response = await fetch(config.webhook_url, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        ...(config.api_token ? { Authorization: `Bearer ${config.api_token}` } : {})
-                    },
-                    body: JSON.stringify(publicationPayload)
-                });
-                if (!response.ok) {
-                    console.warn(`[HabrService] Webhook call returned status ${response.status}: ${await response.text()}`);
-                }
-            } catch (webhookErr: unknown) {
-                console.error('[HabrService] Failed to forward publication payload to webhook:', webhookErr);
+            const publicationPayload = {
+                title: postTitle,
+                body: text,
+                imageUrl: imageUrl || null,
+                hub_ids: config.hub_ids || [],
+                published_at: new Date().toISOString()
+            };
+            const response = await fetch(config.webhook_url, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...(config.api_token ? { Authorization: `Bearer ${config.api_token}` } : {})
+                },
+                body: JSON.stringify(publicationPayload)
+            });
+            if (!response.ok) {
+                throw new Error(`[HABR_WEBHOOK_FAILED] Habr webhook returned status ${response.status}`);
             }
+            const data = (await response.json().catch(() => null)) as WebhookPublishResponse | null;
+            const verifiedUrl = parseVerifiedHttpsUrl(data?.url ?? data?.published_url);
+            if (!verifiedUrl) {
+                throw new Error('[HABR_PUBLICATION_URL_MISSING] Habr webhook did not return a valid HTTPS publication URL');
+            }
+            return verifiedUrl;
         }
 
-        return mockUrl;
+        throw new Error('[HABR_CONNECTOR_UNAVAILABLE] Habr direct publication requires configured cookies or a verified webhook; use manual handoff instead.');
     }
 }
 

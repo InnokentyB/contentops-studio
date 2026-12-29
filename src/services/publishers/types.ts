@@ -59,6 +59,7 @@ export interface DirectTelegramParams {
     };
     text: string;
     imageUrl?: string;
+    imageUrls?: string[];
     requestHost?: string;
 }
 

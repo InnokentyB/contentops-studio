@@ -13,7 +13,7 @@ import { dzenAdapterPublicationHandoff } from '../publication_execution_route';
 import { connectorAutoModeGuard } from '../publication_approval_guard';
 import { derivePublicationContentState } from '../publication_content_state';
 import { resolveEffectiveChannelConfig } from '../../utils/channel.utils';
-import { telegramPublisher } from './telegram_publisher';
+import { telegramPublisher, buildTelegramAlbumMedia } from './telegram_publisher';
 import { vkPublisher } from './vk_publisher';
 import { isVkRemoteDeliveryReady } from '../vk_remote_delivery.client';
 import { ongoingRulesProcessor } from './ongoing_rules_processor';
@@ -50,7 +50,6 @@ export class PublicationDispatcher {
 
     async routeToBrowserPublication(task: any, bundle: any, reason: Record<string, unknown>) {
         if (task.channel?.type === 'linkedin') throw new Error('[LINKEDIN_API_GOVERNED_ROUTE_REQUIRED] Use the governed LinkedIn API lifecycle; no browser fallback or direct retry is permitted.');
-        if (task.channel?.type === 'linkedin') throw new Error('[LINKEDIN_API_GOVERNED_ROUTE_REQUIRED] Use the governed LinkedIn API lifecycle; direct send is disabled.');
         const exact = exactOwnedRouteBlock(task); if (exact) return exact;
         if (isVkPublicationPlatform(task.channel?.type)) return vkAdapterPublicationHandoff(task.status);
         if (isDzenPublicationPlatform(task.channel?.type)) return dzenAdapterPublicationHandoff(task.status);
@@ -225,10 +224,17 @@ export class PublicationDispatcher {
         const channelType = task.channel?.type;
         if (isVkPublicationPlatform(channelType)) return vkAdapterPublicationHandoff(task.status);
         const action = (task.assets as any)?.action || {};
+        const rawAssets = task.assets && typeof task.assets === 'object' ? (task.assets as Record<string, unknown>) : {};
+        const candidateAlbum = Array.isArray(rawAssets.carousel_images)
+            ? rawAssets.carousel_images
+            : Array.isArray(rawAssets.media_urls)
+                ? rawAssets.media_urls
+                : undefined;
         const directTelegramPayload = channelType === 'telegram'
             ? normalizeTelegramDeliveryPayload({
                 text: bundle.publication?.body,
-                imageUrl: bundle.publication?.image_url || task.selected_asset?.file_url
+                imageUrl: bundle.publication?.image_url || task.selected_asset?.file_url,
+                ...(candidateAlbum && candidateAlbum.length > 0 ? { imageUrls: candidateAlbum } : {})
             })
             : null;
         const text = directTelegramPayload?.text || bundle.publication?.body || '';
@@ -408,16 +414,51 @@ export class PublicationDispatcher {
                     ? 'session_connection_failed'
                     : (mtprotoCheck.sessionTarget as any)?.reason_code || 'project_session_missing';
             let sentMessageId: number | undefined;
+            let sentAlbumMessageIds: number[] | undefined;
             let publishWarning: string | undefined;
             let publishedViaMtproto = false;
 
-            if (!mtprotoCheck.available) {
+            const albumUrls = directTelegramPayload?.imageUrls;
+            if (albumUrls && albumUrls.length >= 2) {
+                routeTrace.final_adapter = 'bot_api';
+                try {
+                    const telegramText = telegramPublisher.markdownToTelegramHtml(text);
+                    const sources = albumUrls
+                        .map((url) => telegramPublisher.getTelegramPhotoSource(url))
+                        .filter((source): source is string | { source: Buffer } => source !== null);
+                    if (sources.length < 2) {
+                        throw new Error('[TELEGRAM_ALBUM_MEDIA_UNRESOLVABLE] Fewer than 2 Telegram album images could be resolved');
+                    }
+                    const { media, overflowText } = buildTelegramAlbumMedia(sources, telegramText);
+                    const sentMessages = await telegramService.sendMediaGroup(targetChannelId, media);
+                    const ids = Array.isArray(sentMessages)
+                        ? sentMessages
+                            .map((msg) => Number((msg as { message_id?: unknown })?.message_id))
+                            .filter((id) => Number.isInteger(id) && id > 0)
+                        : [];
+                    if (ids.length === 0) {
+                        throw new Error('[PUBLICATION_IDENTITY_MISSING] Telegram sendMediaGroup did not confirm message IDs');
+                    }
+                    sentAlbumMessageIds = ids;
+                    sentMessageId = ids[0];
+                    if (overflowText) {
+                        await telegramPublisher.sendTextSplitting(targetChannelId, overflowText);
+                    }
+                } catch (error: unknown) {
+                    throw new TelegramPublicationRouteError(
+                        `Telegram album publish failed for ${normalizedHandle || rawChannelId || task.channel?.name || 'channel'}: ${telegramPublisher.extractTelegramErrorDescription(error)}`,
+                        routeTrace
+                    );
+                }
+            }
+
+            if (!sentMessageId && !mtprotoCheck.available) {
                 publishWarning = `MTProto недоступен (${mtprotoCheck.reason}). Публикация через Bot API.`;
                 routeTrace.fallback_reason = `mtproto_unavailable: ${mtprotoCheck.reason || 'unknown reason'}`;
                 logToFile('WARN', `[Publisher] ${publishWarning}`);
             }
 
-            if (mtprotoCheck.available) {
+            if (!sentMessageId && mtprotoCheck.available) {
                 try {
                     const importedClient = require('../telegram_client.service').default;
                     const result = await importedClient.publishPost(task.project_id, targetChannelId, text, imageUrl || undefined, undefined, undefined, requestHost);
@@ -514,7 +555,12 @@ export class PublicationDispatcher {
                 publishedLink,
                 warning: publishWarning,
                 routeTrace,
-                metrics: sentMessageId ? { telegram_message_id: sentMessageId } : undefined
+                metrics: sentMessageId
+                    ? {
+                        telegram_message_id: sentMessageId,
+                        ...(sentAlbumMessageIds ? { telegram_album_message_ids: sentAlbumMessageIds } : {})
+                    }
+                    : undefined
             };
         }
 

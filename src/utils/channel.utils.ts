@@ -6,7 +6,8 @@ const DZEN_TYPES = new Set(['zen', 'zen_article', 'dzen']);
 const ENCRYPTED_SECRET_FIELDS: Record<string, string[]> = {
     vk: ['search_access_token', 'publish_access_token', 'user_access_token', 'vk_oauth_access_token', 'stats_access_token', 'vk_refresh_token', 'vk_device_id'],
     threads: ['access_token'],
-    linkedin: ['access_token']
+    linkedin: ['access_token'],
+    devto: ['api_key']
 };
 
 /** Removes an explicitly cleared search key from current and legacy snapshots only. */
@@ -86,7 +87,7 @@ export function mergeChannelConfig(incomingConfig: any, existingConfig: any): an
         delete merged.cookies;
         merged.cookies_encrypted = existingConfig.cookies_encrypted;
     }
-    for (const field of ENCRYPTED_SECRET_FIELDS.vk) {
+    for (const field of [...ENCRYPTED_SECRET_FIELDS.vk, ...ENCRYPTED_SECRET_FIELDS.devto]) {
         const encryptedField = `${field}_encrypted`;
         if ((merged[field] === '******' || merged[field] === undefined) && existingConfig[encryptedField]) {
             delete merged[field];
@@ -112,6 +113,17 @@ export function prepareChannelConfigForStorage(type: string, config: any): any {
             prepared.access_token_encrypted = encryptChannelSecret(accessToken);
         }
         delete prepared.access_token;
+        return prepared;
+    }
+    if (type === 'devto') {
+        if (prepared.raw_account && typeof prepared.raw_account === 'object') {
+            prepared.raw_account = prepareChannelConfigForStorage(type, prepared.raw_account);
+        }
+        const apiKey = typeof prepared.api_key === 'string' ? prepared.api_key.trim() : '';
+        if (apiKey && apiKey !== '******') {
+            prepared.api_key_encrypted = encryptChannelSecret(apiKey);
+        }
+        delete prepared.api_key;
         return prepared;
     }
     if (type === 'vk') {
@@ -177,6 +189,16 @@ export function resolveChannelConfigSecrets(type: string, config: any): any {
             resolved.access_token = type === 'linkedin' ? decryptLinkedInToken(resolved.access_token_encrypted) : decryptChannelSecret(resolved.access_token_encrypted);
         }
         delete resolved.access_token_encrypted;
+        return resolved;
+    }
+    if (type === 'devto') {
+        if (resolved.raw_account && typeof resolved.raw_account === 'object') {
+            resolved.raw_account = resolveChannelConfigSecrets(type, resolved.raw_account);
+        }
+        if (!resolved.api_key && typeof resolved.api_key_encrypted === 'string') {
+            resolved.api_key = decryptChannelSecret(resolved.api_key_encrypted);
+        }
+        delete resolved.api_key_encrypted;
         return resolved;
     }
     if (type === 'vk') {

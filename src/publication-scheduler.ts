@@ -1,4 +1,5 @@
 import publisherService from './services/publisher.service';
+import { runProductionDueSlotSweep } from './services/due_slot_scheduler.service';
 
 async function main() {
     const startedAt = new Date();
@@ -6,9 +7,13 @@ async function main() {
 
     try {
         const inspected = await publisherService.processPublicationTasks();
+        const dueSlotSummary = process.env.UNIFIED_DUE_SLOT_SCHEDULER_ENABLED === 'true'
+            ? await runProductionDueSlotSweep()
+            : null;
         console.log(JSON.stringify({
             status: 'completed',
             inspected_due_tasks: inspected,
+            due_slot_scheduler: dueSlotSummary,
             started_at: startedAt.toISOString(),
             completed_at: new Date().toISOString()
         }));

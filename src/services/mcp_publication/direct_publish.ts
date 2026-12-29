@@ -12,6 +12,7 @@ import okService from '../ok.service';
 import habrService from '../habr.service';
 import vcService from '../vc.service';
 import dzenService from '../dzen.service';
+import { publishDevtoArticle } from '../devto_api.service';
 import { resolveEffectiveChannelConfig } from '../../utils/channel.utils';
 import { normalizeTelegramDeliveryPayload, buildTelegramDeliveryPreview } from '../telegram_delivery_payload';
 import { resolveChannel } from './projects';
@@ -92,7 +93,8 @@ export async function publishDirect(
             projectId: params.projectId,
             channel,
             text: telegramPayload!.text,
-            imageUrl: telegramPayload!.imageUrl || undefined
+            imageUrl: telegramPayload!.imageUrl || undefined,
+            ...(telegramPayload!.imageUrls ? { imageUrls: telegramPayload!.imageUrls } : {})
         });
         publishedLink = result.publishedLink;
         externalId = result.metrics?.telegram_message_id || null;
@@ -160,6 +162,18 @@ export async function publishDirect(
             subsite_id: subsiteId,
             webhook_url: config?.webhook_url as string | undefined
         }, params.text, params.imageUrl, params.title);
+    } else if (channel.type === 'devto') {
+        if (!params.title?.trim()) {
+            throw new Error('`title` is required for DEV.to publication');
+        }
+        const devtoResult = await publishDevtoArticle(channel.config, {
+            title: params.title,
+            bodyMarkdown: params.text,
+            coverImageUrl: params.imageUrl
+        });
+        publishedLink = devtoResult.url;
+        externalId = devtoResult.id;
+        deliveryMethod = 'devto_api';
     } else if (['zen', 'zen_article', 'dzen'].includes(channel.type)) {
         if (isDzenRemoteDeliveryReady(params.projectId, channel.config as Record<string, unknown> | null | undefined)) {
             const directId = Math.max(1, Date.now() % 1_000_000_000);

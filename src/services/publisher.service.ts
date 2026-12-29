@@ -116,7 +116,8 @@ export class PublisherService {
                 project_id: params.projectId,
                 channel_id: params.channel.id,
                 channel: params.channel,
-                selected_asset: payload.imageUrl ? { file_url: payload.imageUrl } : null
+                selected_asset: payload.imageUrl ? { file_url: payload.imageUrl } : null,
+                ...(payload.imageUrls ? { assets: { carousel_images: payload.imageUrls } } : {})
             },
             {
                 mode: 'automatic',

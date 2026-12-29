@@ -4,12 +4,145 @@ import prisma from '../db';
 import { isVkRemoteDeliveryReady, deliverVkViaRemoteAdapter, reconcileAbsentVkRemoteTask } from './vk_remote_delivery.client';
 import { isDzenRemoteDeliveryReady, deliverDzenViaRemoteAdapter } from './dzen_remote_delivery.client';
 import { isDzenPublicationPlatform } from './vk_publication_route_contract';
+import { isDevtoApiReady, publishDevtoArticle } from './devto_api.service';
+import { isManualOnlyPlatform, normalizePlatformType } from './platform_catalog';
+import { resolveLinkedInCredentials } from './linkedin_connection_credentials';
+import { resolveEffectiveChannelConfig } from '../utils/channel.utils';
 import { publishDirect } from './mcp_publication/direct_publish';
 import { UNIFIED_APPROVE_COMMAND } from './unified_publication_contract';
 import type { UnifiedDispatchOutcome, UnifiedPublicationDeps, UnifiedTaskRecord } from './unified_publication.service';
 import type { Prisma } from '@prisma/client';
 import {reconcileVerifiedVkPublication} from './vk_verified_reconciliation';
 import {recoverAbsentVkPublication,vkAbsenceRecoveryDependencies} from './vk_absence_recovery';
+
+function asRecord(value: unknown): Record<string, unknown> {
+    return value !== null && typeof value === 'object' && !Array.isArray(value)
+        ? (value as Record<string, unknown>)
+        : {};
+}
+
+function hasExplicitManualOnlyMode(config: Record<string, unknown>): boolean {
+    const workflowMode = String(config.workflow_mode ?? '').trim().toLowerCase();
+    if (['manual', 'manual_handoff', 'prepare_only', 'browser_required'].includes(workflowMode)) {
+        return true;
+    }
+    const modes = config.execution_modes;
+    return Array.isArray(modes) && modes.length > 0
+        && modes.every((mode) => typeof mode === 'string'
+            && ['manual', 'manual_handoff', 'browser_required', 'browser'].includes(mode.trim().toLowerCase()));
+}
+
+function nonEmptyString(value: unknown): boolean {
+    return typeof value === 'string' && value.trim().length > 0;
+}
+
+/** Extract Telegram album image URLs (2..10 items) from task assets without mutating single-image paths. */
+export function extractTelegramAlbumImageUrls(assets: unknown): string[] | undefined {
+    const record = asRecord(assets);
+    const candidate = Array.isArray(record.carousel_images)
+        ? record.carousel_images
+        : Array.isArray(record.media_urls)
+            ? record.media_urls
+            : null;
+    if (!candidate) return undefined;
+    const urls = candidate
+        .map((item) => (typeof item === 'string' ? item.trim() : ''))
+        .filter(Boolean);
+    return urls.length >= 2 && urls.length <= 10 ? urls : undefined;
+}
+
+/**
+ * Fail-closed adapter readiness evaluation for the unified publication facade.
+ * Never returns true for unknown, manual-only, or unconfigured channels.
+ */
+export function evaluateUnifiedAdapterReadiness(
+    projectId: number,
+    task: Pick<UnifiedTaskRecord, 'channel'>,
+    deps: {
+        vkReady?: typeof isVkRemoteDeliveryReady;
+        dzenReady?: typeof isDzenRemoteDeliveryReady;
+        devtoReady?: typeof isDevtoApiReady;
+        linkedInEnabled?: () => boolean;
+        linkedInCredentials?: typeof resolveLinkedInCredentials;
+    } = {}
+): boolean {
+    if (!task.channel || !task.channel.is_active) return false;
+    const rawType = task.channel.type.trim().toLowerCase();
+    const canonicalType = normalizePlatformType(rawType);
+    const channelConfig = asRecord(task.channel.config);
+
+    if (canonicalType === 'vk') {
+        const check = deps.vkReady ?? isVkRemoteDeliveryReady;
+        return check(projectId, channelConfig);
+    }
+    if (isDzenPublicationPlatform(rawType)) {
+        const check = deps.dzenReady ?? isDzenRemoteDeliveryReady;
+        return check(projectId, channelConfig);
+    }
+
+    let effective: Record<string, unknown>;
+    try {
+        effective = asRecord(resolveEffectiveChannelConfig(rawType, channelConfig));
+    } catch {
+        return false;
+    }
+    if (hasExplicitManualOnlyMode(effective)) return false;
+
+    if (canonicalType === 'devto') {
+        const check = deps.devtoReady ?? isDevtoApiReady;
+        return check(channelConfig);
+    }
+    if (canonicalType === 'telegram') {
+        return Boolean(
+            (typeof effective.telegram_channel_id === 'number' && Number.isFinite(effective.telegram_channel_id))
+            || nonEmptyString(effective.telegram_channel_id)
+            || nonEmptyString(effective.channel_username)
+            || nonEmptyString(effective.handle)
+        );
+    }
+    if (canonicalType === 'linkedin') {
+        const enabled = (deps.linkedInEnabled ?? (() => process.env.LINKEDIN_API_DELIVERY_ENABLED === 'true'))();
+        if (!enabled) return false;
+        try {
+            const creds = (deps.linkedInCredentials ?? resolveLinkedInCredentials)(channelConfig, {
+                projectId,
+                channelId: task.channel.id,
+            });
+            return Boolean(creds.verified && creds.token);
+        } catch {
+            return false;
+        }
+    }
+    if (canonicalType === 'threads') {
+        return nonEmptyString(effective.threads_user_id) && nonEmptyString(effective.access_token);
+    }
+    if (canonicalType === 'reddit') {
+        return Boolean(
+            (nonEmptyString(effective.client_id) || nonEmptyString(process.env.REDDIT_CLIENT_ID))
+            && (nonEmptyString(effective.client_secret) || nonEmptyString(process.env.REDDIT_CLIENT_SECRET))
+            && (nonEmptyString(effective.username) || nonEmptyString(process.env.REDDIT_USERNAME))
+            && (nonEmptyString(effective.password) || nonEmptyString(process.env.REDDIT_PASSWORD))
+        );
+    }
+    if (canonicalType === 'ok') {
+        return Boolean(
+            nonEmptyString(effective.access_token)
+            && nonEmptyString(effective.application_key)
+            && nonEmptyString(effective.application_secret_key)
+            && (nonEmptyString(effective.group_id) || nonEmptyString(effective.vk_id) || nonEmptyString(effective.telegram_channel_id))
+        );
+    }
+    if (canonicalType === 'habr') {
+        return nonEmptyString(effective.cookies) || nonEmptyString(effective.webhook_url);
+    }
+    if (canonicalType === 'vc') {
+        return Boolean(
+            ((nonEmptyString(effective.access_token) || nonEmptyString(effective.api_key)) && nonEmptyString(effective.subsite_id))
+            || nonEmptyString(effective.webhook_url)
+        );
+    }
+    return false;
+}
 
 function createDeps(client: Prisma.TransactionClient | typeof prisma): UnifiedPublicationDeps {
     return {
@@ -31,14 +164,7 @@ function createDeps(client: Prisma.TransactionClient | typeof prisma): UnifiedPu
             return row?{...row,publication_fact:row.publication_fact?{...row.publication_fact,permalink:row.publication_fact.public_url}:null} as UnifiedTaskRecord:null;
         },
         async isAdapterReady(projectId, task) {
-            if (!task.channel || !task.channel.is_active) return false;
-            if (task.channel.type === 'vk') {
-                return isVkRemoteDeliveryReady(projectId, task.channel.config as Record<string, unknown> | null | undefined);
-            }
-            if (isDzenPublicationPlatform(task.channel.type)) {
-                return isDzenRemoteDeliveryReady(projectId, task.channel.config as Record<string, unknown> | null | undefined);
-            }
-            return true;
+            return evaluateUnifiedAdapterReadiness(projectId, task);
         },
         async findApprovalEvent(projectId, taskId, idempotencyKey) {
             return client.workflowEvent.findFirst({
@@ -125,11 +251,46 @@ function createDeps(client: Prisma.TransactionClient | typeof prisma): UnifiedPu
                     return { outcome: 'uncertain_after_submit', reason: 'DZEN_PUBLICATION_UNCERTAIN', retryAllowed: false };
                 }
             }
+            const canonicalType = normalizePlatformType(task.channel.type);
+            if (canonicalType === 'linkedin') {
+                return { outcome: 'blocked', reason: 'LINKEDIN_API_GOVERNED_ROUTE_REQUIRED', retryAllowed: false };
+            }
+            if (canonicalType === 'devto') {
+                if (!isDevtoApiReady(task.channel.config)) {
+                    return { outcome: 'blocked', reason: 'DEVTO_API_KEY_REQUIRED', retryAllowed: false };
+                }
+                const rawText = task.draft_text ?? '';
+                const firstLine = rawText.split(/\r?\n/, 1)[0]?.replace(/^#+\s*/, '').trim() ?? '';
+                try {
+                    const res = await publishDevtoArticle(task.channel.config, {
+                        title: firstLine || 'Article',
+                        bodyMarkdown: rawText,
+                        coverImageUrl: task.selected_asset?.file_url,
+                    });
+                    return { outcome: 'published', permalink: res.url };
+                } catch (err: unknown) {
+                    const msg = err instanceof Error ? err.message : '';
+                    const pre = /^\[DEVTO_API_FAILED_BEFORE_SUBMIT:([A-Z0-9_]+)\]/.exec(msg);
+                    if (pre) return { outcome: 'failed_before_submit', reason: pre[1], retryAllowed: true };
+                    return { outcome: 'uncertain_after_submit', reason: 'DEVTO_PUBLICATION_UNCERTAIN', retryAllowed: false };
+                }
+            }
+            if (!evaluateUnifiedAdapterReadiness(task.project_id, task)) {
+                return {
+                    outcome: 'blocked',
+                    reason: isManualOnlyPlatform(task.channel.type) ? 'MANUAL_HANDOFF_REQUIRED' : 'ADAPTER_NOT_READY',
+                    retryAllowed: false,
+                };
+            }
+            const telegramAlbumUrls = canonicalType === 'telegram'
+                ? extractTelegramAlbumImageUrls(task.assets)
+                : undefined;
             const direct = await publishDirect({
                 projectId: task.project_id,
                 channelId: task.channel.id,
                 text: task.draft_text ?? '',
                 imageUrl: task.selected_asset?.file_url,
+                ...(telegramAlbumUrls ? { imageUrls: telegramAlbumUrls } : {}),
             });
             const permalink = typeof direct === 'object' && direct && 'published_link' in direct && typeof direct.published_link === 'string'
                 ? direct.published_link

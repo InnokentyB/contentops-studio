@@ -14,6 +14,8 @@ const serial={isolationLevel:Prisma.TransactionIsolationLevel.Serializable};
 
 /** Claim only a released item. Before an attempt, an expired lease may be reclaimed; after start it cannot. */
 export async function claimBrowserPublication(input:unknown,deps:BrowserDependencies=browserDefaults) {
+    const explicitDryRun=input!==null&&typeof input==='object'&&!Array.isArray(input)
+        &&(input as Record<string,unknown>).apply===false;
     const args=browserClaimSchema.parse(input),command='ba_claim_browser_publication';
     return deps.db.$transaction(async tx=>{
         const {task,work}=await checkedBrowserRelease(tx,args,deps);
@@ -22,6 +24,12 @@ export async function claimBrowserPublication(input:unknown,deps:BrowserDependen
             throw new Error('[BROWSER_RECONCILIATION_REQUIRED]');
         if(task.status!=='browser_required')throw new Error('[BROWSER_NOT_CLAIMABLE]');
         const prior=await browserPrior(tx,args,command),now=new Date();
+        if(explicitDryRun){
+            const claimable=work.state==='available'||(work.state==='claimed'&&Boolean(work.lease_expires_at&&work.lease_expires_at<now));
+            return{work_item_id:work.id,lease_token:null,
+                lease_expires_at:work.lease_expires_at?work.lease_expires_at.toISOString():null,
+                applied:false,mutates_state:false,claimable,replayed:Boolean(prior)};
+        }
         if(prior){
             if(work.state!=='claimed'||work.lease_actor_id!==args.actorId||!work.lease_token||!work.lease_expires_at||work.lease_expires_at<=now
                 ||prior.lease_sha256!==hash(work.lease_token)||prior.lease_expires_at!==work.lease_expires_at.toISOString())
