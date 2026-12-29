@@ -1,6 +1,6 @@
 import { getPlatformSpec, type PlatformLinkPolicy, type PlatformTextFormat } from './platform_catalog';
 import { resolveEffectiveTransport, type DeliveryTransport } from './publication_transport';
-import { computePublicationPackageHash, extractAssetSha256 } from './unified_publication_contract';
+import { computePublicationPackageHash, extractAssetSha256, resolvePublicationPlacement } from './unified_publication_contract';
 import type { UnifiedTaskRecord } from './unified_publication.service';
 
 export interface ManualHandoffPack {
@@ -94,7 +94,7 @@ export function buildManualHandoffPack(task: UnifiedTaskRecord): ManualHandoffPa
         ? effective.text_format
         : (spec?.textFormat ?? 'markdown');
     const linkPolicy: PlatformLinkPolicy = spec?.linkPolicy ?? 'inline';
-    const placement = task.visual_placement || spec?.placements[0] || 'feed';
+    const placement = resolvePublicationPlacement(task.visual_placement);
     const rawText = task.draft_text ?? '';
     const formattedText = formatTextForPlatform(rawText, textFormat);
     const mediaSha256 = task.selected_asset ? extractAssetSha256(task.selected_asset.provenance) : null;

@@ -129,3 +129,29 @@ test('prepared browser state is recoverable only when an exact tool opts in', as
     assert.equal(result.browser_work_item_id, 2001);
     assert.equal(h.workItems.length, 1);
 });
+
+test('LinkedIn release refuses a publication hold without touching task, queue or audit', async () => {
+    for (const publication_hold of [true, { reason: 'review' }]) {
+        const h = harness({ quality_report: { publication_hold } });
+        const before = structuredClone(h.task);
+        await assert.rejects(releaseLinkedInBrowserTask(h.deps, args), /PUBLICATION_HOLD/);
+        assert.deepEqual(h.task, before);
+        assert.deepEqual(h.events, []);
+        assert.deepEqual(h.workItems, []);
+    }
+    const cleared = harness({ quality_report: { publication_hold: false } });
+    assert.equal((await releaseLinkedInBrowserTask(cleared.deps, args)).publication_authorized, true);
+});
+
+test('LinkedIn text-only waiver cannot override a hold or malformed report', async () => {
+    for (const quality_report of [{ publication_hold: true }, 'invalid', []]) {
+        const h = harness({ quality_report, visual_state: 'NO_VISUAL_NEEDED', visual_decision_version: 1,
+            selected_asset_id: null, selected_asset: null });
+        await assert.rejects(releaseLinkedInBrowserTask(h.deps, {
+            ...args, expectedSelectedAssetId: null, expectedAssetSha256: null,
+        }), /PUBLICATION_HOLD/);
+        assert.equal(h.task.status, 'ready_for_execution');
+        assert.deepEqual(h.workItems, []);
+        assert.deepEqual(h.events, []);
+    }
+});

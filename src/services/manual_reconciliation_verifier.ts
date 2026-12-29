@@ -1,7 +1,7 @@
-import dns from 'node:dns/promises';
+import { readPublicProbe, type DnsLookupFn } from './public_https_probe';
+import { DiscoveryFailure } from './rss_discovery_diagnostics';
 import net from 'node:net';
 
-const FETCH_TIMEOUT_MS = 8_000;
 const MAX_HTML_PROBE_BYTES = 128 * 1024;
 const MAX_RSS_BYTES = 512 * 1024;
 const MIN_MATCH_SCORE = 0.35;
@@ -32,7 +32,7 @@ export interface FeedTaskMatch {
     confidence: 'high' | 'medium';
 }
 
-export type DnsLookupFn = (hostname: string) => Promise<Array<{ address: string }>>;
+export type { DnsLookupFn } from './public_https_probe';
 
 function asRecord(value: unknown): Record<string, unknown> {
     return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -44,68 +44,21 @@ function normalizeHostname(hostname: string): string {
     return hostname.trim().toLowerCase().replace(/^www\./, '').replace(/\.$/, '');
 }
 
-function isPrivateIpAddress(address: string): boolean {
-    const version = net.isIP(address);
-    if (version === 4) {
-        const octets = address.split('.').map(Number);
-        if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
-        const [a, b] = octets;
-        if (a === 0 || a === 10 || a === 127) return true;
-        if (a === 169 && b === 254) return true;
-        if (a === 172 && b >= 16 && b <= 31) return true;
-        if (a === 192 && b === 168) return true;
-        if (a === 100 && b >= 64 && b <= 127) return true;
-        if (a >= 224) return true;
-        return false;
-    }
-    if (version === 6) {
-        const lower = address.toLowerCase();
-        if (lower === '::' || lower === '::1') return true;
-        if (lower.startsWith('fc') || lower.startsWith('fd')) return true;
-        if (lower.startsWith('fe8') || lower.startsWith('fe9') || lower.startsWith('fea') || lower.startsWith('feb')) return true;
-        if (lower.startsWith('::ffff:')) {
-            return isPrivateIpAddress(lower.slice(7));
-        }
-        return false;
-    }
-    return true;
-}
-
 /** Rejects non-HTTPS, credentials, custom ports, localhost, IP literals, and private host suffixes. */
 export function assertSafePublicHttpsUrl(rawUrl: string): URL {
     let parsed: URL;
     try {
         parsed = new URL(rawUrl.trim());
     } catch {
-        throw new Error('[UNSAFE_PUBLIC_URL] URL is invalid');
-    }
-    if (parsed.protocol !== 'https:') {
-        throw new Error('[UNSAFE_PUBLIC_URL] Only HTTPS URLs are allowed');
-    }
-    if (parsed.username || parsed.password) {
-        throw new Error('[UNSAFE_PUBLIC_URL] Embedded URL credentials are not allowed');
-    }
-    if (parsed.port && parsed.port !== '443') {
-        throw new Error('[UNSAFE_PUBLIC_URL] Non-standard ports are not allowed');
+        throw new DiscoveryFailure('UNSAFE_PUBLIC_URL');
     }
     const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
-    if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
-        throw new Error('[UNSAFE_PUBLIC_URL] Local or internal hostnames are not allowed');
-    }
-    if (net.isIP(host) !== 0 || (host.startsWith('[') && host.endsWith(']'))) {
-        throw new Error('[UNSAFE_PUBLIC_URL] IP literal hosts are not allowed');
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port
+        || !host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')
+        || net.isIP(host) !== 0 || host.startsWith('[')) {
+        throw new DiscoveryFailure('UNSAFE_PUBLIC_URL');
     }
     return parsed;
-}
-
-async function assertHostResolvesPublicly(hostname: string, lookupImpl: DnsLookupFn): Promise<void> {
-    const records = await lookupImpl(hostname);
-    if (!Array.isArray(records) || records.length === 0) {
-        throw new Error('[UNSAFE_PUBLIC_URL] Hostname could not be resolved');
-    }
-    if (records.some((record) => isPrivateIpAddress(record.address))) {
-        throw new Error('[UNSAFE_PUBLIC_URL] Hostname resolves to a private or loopback IP address');
-    }
 }
 
 export function isDomainAllowedForChannel(
@@ -135,20 +88,18 @@ export function isDomainAllowedForChannel(
     return { allowed, expectedHost };
 }
 
-async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
-    if (!response.body) {
-        const text = await response.text();
-        return text.slice(0, maxBytes);
-    }
+async function readBoundedText(response: Response, maxBytes: number, requireComplete = false): Promise<string> {
+    if (!response.body) return '';
     const reader = response.body.getReader();
     const chunks: Uint8Array[] = [];
     let total = 0;
     try {
-        while (total < maxBytes) {
+        while (requireComplete || total < maxBytes) {
             const { done, value } = await reader.read();
             if (done) break;
             if (value) {
                 const remaining = maxBytes - total;
+                if (requireComplete && value.byteLength > remaining) throw new DiscoveryFailure('RSS_TOO_LARGE');
                 const slice = value.byteLength > remaining ? value.slice(0, remaining) : value;
                 chunks.push(slice);
                 total += slice.byteLength;
@@ -156,7 +107,7 @@ async function readBoundedText(response: Response, maxBytes: number): Promise<st
             }
         }
     } finally {
-        await reader.cancel().catch(() => undefined);
+        reader.releaseLock();
     }
     return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString('utf8');
 }
@@ -189,7 +140,6 @@ export async function verifyManualPublicationUrl(
     channelConfig: unknown,
     options: {
         probeHttp?: boolean;
-        fetchImpl?: typeof fetch;
         lookupImpl?: DnsLookupFn;
     } = {}
 ): Promise<PermalinkVerificationResult> {
@@ -204,27 +154,18 @@ export async function verifyManualPublicationUrl(
     let canonicalObserved: string | null = null;
 
     if (options.probeHttp) {
-        const lookupImpl = options.lookupImpl ?? ((host: string) => dns.lookup(host, { all: true }));
-        await assertHostResolvesPublicly(parsed.hostname, lookupImpl);
-        const fetchImpl = options.fetchImpl ?? fetch;
-        const response = await fetchImpl(parsed.toString(), {
-            method: 'GET',
-            redirect: 'manual',
-            headers: { Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1' },
-            signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        await readPublicProbe(parsed, 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1', options, async response => {
+            httpStatus = response.status;
+            const contentType = response.headers.get('content-type') ?? '';
+            if (response.ok && /text\/html|application\/xhtml/i.test(contentType)) {
+                const html = await readBoundedText(response, MAX_HTML_PROBE_BYTES);
+                const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+                if (titleMatch) titleObserved = decodeHtmlEntities(titleMatch[1]);
+                const canonicalMatch = /<link[^>]+rel=["']canonical["'][^>]*href=["']([^"']+)["'][^>]*>/i.exec(html)
+                    ?? /<link[^>]+href=["']([^"']+)["'][^>]*rel=["']canonical["'][^>]*>/i.exec(html);
+                if (canonicalMatch) canonicalObserved = decodeHtmlEntities(canonicalMatch[1]);
+            }
         });
-        httpStatus = response.status;
-        const contentType = response.headers.get('content-type') ?? '';
-        if (response.ok && /text\/html|application\/xhtml/i.test(contentType)) {
-            const html = await readBoundedText(response, MAX_HTML_PROBE_BYTES);
-            const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
-            if (titleMatch) titleObserved = decodeHtmlEntities(titleMatch[1]);
-            const canonicalMatch = /<link[^>]+rel=["']canonical["'][^>]*href=["']([^"']+)["'][^>]*>/i.exec(html)
-                ?? /<link[^>]+href=["']([^"']+)["'][^>]*rel=["']canonical["'][^>]*>/i.exec(html);
-            if (canonicalMatch) canonicalObserved = decodeHtmlEntities(canonicalMatch[1]);
-        } else if (response.body) {
-            await response.body.cancel().catch(() => undefined);
-        }
     }
 
     return {
@@ -312,30 +253,26 @@ export function matchFeedEntriesToPendingTasks(
 export async function discoverChannelRssMatches(
     channelConfig: unknown,
     pendingTasks: Array<{ id: number; title: string | null; draft_text: string | null }>,
-    options: { fetchImpl?: typeof fetch; lookupImpl?: DnsLookupFn } = {}
+    options: { lookupImpl?: DnsLookupFn } = {}
 ): Promise<{ rssUrl: string; scannedEntries: number; matches: FeedTaskMatch[] }> {
     const config = asRecord(channelConfig);
     const rawAccount = asRecord(config.raw_account);
     const effective = { ...rawAccount, ...config };
     const rssRaw = typeof effective.rss_url === 'string' ? effective.rss_url.trim() : '';
-    if (!rssRaw) {
-        throw new Error('[RSS_URL_NOT_CONFIGURED] Channel has no rss_url configured');
-    }
+    if (!rssRaw) throw new DiscoveryFailure('RSS_URL_NOT_CONFIGURED');
     const parsed = assertSafePublicHttpsUrl(rssRaw);
-    const lookupImpl = options.lookupImpl ?? ((host: string) => dns.lookup(host, { all: true }));
-    await assertHostResolvesPublicly(parsed.hostname, lookupImpl);
-
-    const fetchImpl = options.fetchImpl ?? fetch;
-    const response = await fetchImpl(parsed.toString(), {
-        method: 'GET',
-        redirect: 'manual',
-        headers: { Accept: 'application/rss+xml,application/atom+xml,application/xml,text/xml;q=0.9' },
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    const accept = 'application/rss+xml,application/atom+xml,application/xml,text/xml;q=0.9';
+    const xml = await readPublicProbe(parsed, accept, options, async response => {
+        if (!response.ok) {
+            const temporary = response.status >= 500 || [408, 429].includes(response.status);
+            throw new DiscoveryFailure(temporary ? 'RSS_FETCH_FAILED' : 'RSS_HTTP_REJECTED');
+        }
+        return readBoundedText(response, MAX_RSS_BYTES, true);
     });
-    if (!response.ok) {
-        throw new Error(`[RSS_FETCH_FAILED] Feed returned HTTP ${response.status}`);
+    const root = /<(rss|feed|rdf:RDF)\b/i.exec(xml);
+    if (!root || !xml.toLowerCase().includes('</' + root[1].toLowerCase() + '>')) {
+        throw new DiscoveryFailure('RSS_INVALID_FEED');
     }
-    const xml = await readBoundedText(response, MAX_RSS_BYTES);
     const entries = parseFeedEntries(xml);
     return {
         rssUrl: parsed.toString(),
