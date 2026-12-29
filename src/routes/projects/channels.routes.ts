@@ -10,6 +10,7 @@ import generatorService from '../../services/generator.service';
 import workQueueService from '../../services/work_queue.service';
 import { CreateChannelSchema } from '../../schemas/routes.schema';
 import { listPlatformCatalog } from '../../services/platform_catalog';
+import { discoverChannelRssMatches } from '../../services/manual_reconciliation_verifier';
 import {protectLinkedInConnectionConfig,LinkedInConnectionFieldsProtected} from '../../services/linkedin_connection_config_guard';
 import {
     sanitizeChannelConfig,
@@ -275,6 +276,47 @@ export default async function projectChannelsRoutes(fastify: FastifyInstance) {
     });
 
     // Delete channel
+    fastify.post('/api/projects/:id/channels/:channelId/discover-rss-matches', async (request, reply) => {
+        const user = (request as unknown as { user: AuthenticatedUser }).user;
+        const { id, channelId } = request.params as { id: string; channelId: string };
+        const projectId = parseInt(id, 10);
+        const parsedChannelId = parseInt(channelId, 10);
+        const hasAccess = await authService.hasProjectAccess(user.id, projectId, 'editor');
+        if (!hasAccess) {
+            return reply.code(403).send({ error: 'No access' });
+        }
+        const channel = await prisma.socialChannel.findFirst({
+            where: { id: parsedChannelId, project_id: projectId }
+        });
+        if (!channel) {
+            return reply.code(404).send({ error: 'Channel not found' });
+        }
+        const sortDescending = 'desc' as const;
+        const pendingTasks = await prisma.contentItem.findMany({
+            where: {
+                project_id: projectId,
+                channel_id: parsedChannelId,
+                published_link: null,
+                status: { notIn: ['published', 'deferred', 'skipped'] }
+            },
+            select: { id: true, title: true, draft_text: true },
+            orderBy: [{ id: sortDescending }],
+            take: 50
+        });
+        try {
+            const discovery = await discoverChannelRssMatches(channel.config, pendingTasks);
+            return {
+                channel_id: channel.id,
+                rss_url: discovery.rssUrl,
+                scanned_entries: discovery.scannedEntries,
+                matches: discovery.matches
+            };
+        } catch (error: unknown) {
+            const message = error instanceof Error ? error.message : 'RSS discovery failed';
+            return reply.code(400).send({ error: message });
+        }
+    });
+
     fastify.delete('/api/projects/:id/channels/:channelId', async (request, reply) => {
         const user = (request as unknown as { user: AuthenticatedUser }).user;
         const { id, channelId } = request.params as { id: string; channelId: string };

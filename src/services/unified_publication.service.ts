@@ -70,6 +70,7 @@ export interface UnifiedPublicationDeps {
     listAttempts(projectId: number, taskId: number): Promise<UnifiedAttemptRecord[]>;
     dispatch(task: UnifiedTaskRecord, idempotencyKey: string): Promise<UnifiedDispatchOutcome>;
     recordManualReconciliation(projectId: number, taskId: number, permalink: string): Promise<{ id: number; permalink: string | null }>;
+    buildHandoffPack?(task: UnifiedTaskRecord): unknown;
     reconcileRemoteAbsent?(task: UnifiedTaskRecord): Promise<{ resolved: boolean; previousState: string | null }>;
     recoverRemoteAbsence?(task: UnifiedTaskRecord, actorId: string): Promise<{
         state: 'RECONCILED_ABSENT'; retryAllowed: true; remoteResolved: true;
@@ -127,6 +128,7 @@ export async function preparePublication(
     const packageHash = blockers.includes('CHANNEL_INACTIVE') || blockers.includes('TEXT_MISSING') ? null : taskPackageHash(task);
     const approval = await deps.findApprovalEvent(projectId, taskId);
     const parsedApproval = approvalStateSchema.safeParse(approval?.after_state);
+    const handoffPack = deps.buildHandoffPack ? deps.buildHandoffPack(task) : undefined;
     return {
         projectId,
         taskId,
@@ -140,6 +142,7 @@ export async function preparePublication(
         approved: Boolean(packageHash && parsedApproval.success && parsedApproval.data.package_hash === packageHash && task.publication_mode === 'owner_released'),
         published: Boolean(task.publication_fact?.outcome === 'published' || task.published_link),
         permalink: task.publication_fact?.permalink ?? task.published_link ?? null,
+        ...(handoffPack !== undefined ? { handoffPack } : {}),
     };
 }
 

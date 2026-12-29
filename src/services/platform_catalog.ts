@@ -4,6 +4,9 @@ export type PlatformDeliveryClass =
     | 'browser_governed'
     | 'manual_only';
 
+export type PlatformTextFormat = 'markdown' | 'plain_text' | 'html';
+export type PlatformLinkPolicy = 'inline' | 'canonical_url' | 'first_comment' | 'bio';
+
 export type PlatformCatalogEntry = {
     type: string;
     label: string;
@@ -13,6 +16,8 @@ export type PlatformCatalogEntry = {
     manualHandoffSupported: boolean;
     defaultWorkflowMode: 'prepare_only' | 'manual_handoff' | 'approval_required' | 'auto_publish';
     defaultLanguage: 'ru' | 'en';
+    textFormat: PlatformTextFormat;
+    linkPolicy: PlatformLinkPolicy;
     omitFromDefaultPlacements?: boolean;
 };
 
@@ -26,6 +31,8 @@ export const PLATFORM_CATALOG: readonly PlatformCatalogEntry[] = [
         manualHandoffSupported: false,
         defaultWorkflowMode: 'approval_required',
         defaultLanguage: 'ru',
+        textFormat: 'markdown',
+        linkPolicy: 'inline',
     },
     {
         type: 'vk',
@@ -36,6 +43,8 @@ export const PLATFORM_CATALOG: readonly PlatformCatalogEntry[] = [
         manualHandoffSupported: true,
         defaultWorkflowMode: 'approval_required',
         defaultLanguage: 'ru',
+        textFormat: 'plain_text',
+        linkPolicy: 'inline',
     },
     {
         type: 'dzen',
@@ -46,6 +55,8 @@ export const PLATFORM_CATALOG: readonly PlatformCatalogEntry[] = [
         manualHandoffSupported: true,
         defaultWorkflowMode: 'auto_publish',
         defaultLanguage: 'ru',
+        textFormat: 'markdown',
+        linkPolicy: 'inline',
     },
     {
         type: 'linkedin',
@@ -56,6 +67,8 @@ export const PLATFORM_CATALOG: readonly PlatformCatalogEntry[] = [
         manualHandoffSupported: true,
         defaultWorkflowMode: 'approval_required',
         defaultLanguage: 'en',
+        textFormat: 'plain_text',
+        linkPolicy: 'first_comment',
     },
     {
         type: 'threads',
@@ -66,6 +79,8 @@ export const PLATFORM_CATALOG: readonly PlatformCatalogEntry[] = [
         manualHandoffSupported: true,
         defaultWorkflowMode: 'approval_required',
         defaultLanguage: 'en',
+        textFormat: 'plain_text',
+        linkPolicy: 'inline',
     },
     {
         type: 'x',
@@ -76,6 +91,8 @@ export const PLATFORM_CATALOG: readonly PlatformCatalogEntry[] = [
         manualHandoffSupported: true,
         defaultWorkflowMode: 'manual_handoff',
         defaultLanguage: 'en',
+        textFormat: 'plain_text',
+        linkPolicy: 'inline',
     },
     {
         type: 'setka',
@@ -86,6 +103,8 @@ export const PLATFORM_CATALOG: readonly PlatformCatalogEntry[] = [
         manualHandoffSupported: true,
         defaultWorkflowMode: 'manual_handoff',
         defaultLanguage: 'ru',
+        textFormat: 'plain_text',
+        linkPolicy: 'inline',
     },
     {
         type: 'devto',
@@ -96,6 +115,8 @@ export const PLATFORM_CATALOG: readonly PlatformCatalogEntry[] = [
         manualHandoffSupported: true,
         defaultWorkflowMode: 'approval_required',
         defaultLanguage: 'en',
+        textFormat: 'markdown',
+        linkPolicy: 'canonical_url',
     },
     {
         type: 'medium',
@@ -106,6 +127,8 @@ export const PLATFORM_CATALOG: readonly PlatformCatalogEntry[] = [
         manualHandoffSupported: true,
         defaultWorkflowMode: 'manual_handoff',
         defaultLanguage: 'en',
+        textFormat: 'markdown',
+        linkPolicy: 'canonical_url',
     },
     {
         type: 'habr',
@@ -116,6 +139,8 @@ export const PLATFORM_CATALOG: readonly PlatformCatalogEntry[] = [
         manualHandoffSupported: true,
         defaultWorkflowMode: 'manual_handoff',
         defaultLanguage: 'ru',
+        textFormat: 'markdown',
+        linkPolicy: 'canonical_url',
     },
     {
         type: 'vc',
@@ -126,6 +151,8 @@ export const PLATFORM_CATALOG: readonly PlatformCatalogEntry[] = [
         manualHandoffSupported: true,
         defaultWorkflowMode: 'manual_handoff',
         defaultLanguage: 'ru',
+        textFormat: 'markdown',
+        linkPolicy: 'inline',
     },
     {
         type: 'tproger',
@@ -136,6 +163,8 @@ export const PLATFORM_CATALOG: readonly PlatformCatalogEntry[] = [
         manualHandoffSupported: true,
         defaultWorkflowMode: 'manual_handoff',
         defaultLanguage: 'ru',
+        textFormat: 'markdown',
+        linkPolicy: 'inline',
     },
     {
         type: 'substack',
@@ -146,6 +175,8 @@ export const PLATFORM_CATALOG: readonly PlatformCatalogEntry[] = [
         manualHandoffSupported: true,
         defaultWorkflowMode: 'manual_handoff',
         defaultLanguage: 'en',
+        textFormat: 'markdown',
+        linkPolicy: 'canonical_url',
     },
     {
         type: 'tenchat',
@@ -156,6 +187,8 @@ export const PLATFORM_CATALOG: readonly PlatformCatalogEntry[] = [
         manualHandoffSupported: true,
         defaultWorkflowMode: 'manual_handoff',
         defaultLanguage: 'ru',
+        textFormat: 'plain_text',
+        linkPolicy: 'inline',
     },
     {
         type: 'site',
@@ -166,6 +199,8 @@ export const PLATFORM_CATALOG: readonly PlatformCatalogEntry[] = [
         manualHandoffSupported: true,
         defaultWorkflowMode: 'manual_handoff',
         defaultLanguage: 'ru',
+        textFormat: 'markdown',
+        linkPolicy: 'canonical_url',
     },
     {
         type: 'ok',
@@ -176,6 +211,8 @@ export const PLATFORM_CATALOG: readonly PlatformCatalogEntry[] = [
         manualHandoffSupported: false,
         defaultWorkflowMode: 'approval_required',
         defaultLanguage: 'ru',
+        textFormat: 'plain_text',
+        linkPolicy: 'inline',
     },
     {
         type: 'reddit',
@@ -186,6 +223,8 @@ export const PLATFORM_CATALOG: readonly PlatformCatalogEntry[] = [
         manualHandoffSupported: true,
         defaultWorkflowMode: 'approval_required',
         defaultLanguage: 'en',
+        textFormat: 'markdown',
+        linkPolicy: 'inline',
         omitFromDefaultPlacements: true,
     },
     {
@@ -197,6 +236,8 @@ export const PLATFORM_CATALOG: readonly PlatformCatalogEntry[] = [
         manualHandoffSupported: true,
         defaultWorkflowMode: 'manual_handoff',
         defaultLanguage: 'ru',
+        textFormat: 'markdown',
+        linkPolicy: 'canonical_url',
         omitFromDefaultPlacements: true,
     },
     {
@@ -208,6 +249,8 @@ export const PLATFORM_CATALOG: readonly PlatformCatalogEntry[] = [
         manualHandoffSupported: true,
         defaultWorkflowMode: 'manual_handoff',
         defaultLanguage: 'ru',
+        textFormat: 'plain_text',
+        linkPolicy: 'inline',
     },
     {
         type: 'instagram',
@@ -218,6 +261,8 @@ export const PLATFORM_CATALOG: readonly PlatformCatalogEntry[] = [
         manualHandoffSupported: true,
         defaultWorkflowMode: 'manual_handoff',
         defaultLanguage: 'ru',
+        textFormat: 'plain_text',
+        linkPolicy: 'bio',
     },
     {
         type: 'tiktok',
@@ -228,6 +273,8 @@ export const PLATFORM_CATALOG: readonly PlatformCatalogEntry[] = [
         manualHandoffSupported: true,
         defaultWorkflowMode: 'manual_handoff',
         defaultLanguage: 'ru',
+        textFormat: 'plain_text',
+        linkPolicy: 'bio',
     },
     {
         type: 'hackernews',
@@ -238,6 +285,8 @@ export const PLATFORM_CATALOG: readonly PlatformCatalogEntry[] = [
         manualHandoffSupported: true,
         defaultWorkflowMode: 'manual_handoff',
         defaultLanguage: 'en',
+        textFormat: 'plain_text',
+        linkPolicy: 'inline',
     },
     {
         type: 'indiehackers',
@@ -248,6 +297,8 @@ export const PLATFORM_CATALOG: readonly PlatformCatalogEntry[] = [
         manualHandoffSupported: true,
         defaultWorkflowMode: 'manual_handoff',
         defaultLanguage: 'en',
+        textFormat: 'markdown',
+        linkPolicy: 'inline',
         omitFromDefaultPlacements: true,
     },
     {
@@ -259,6 +310,8 @@ export const PLATFORM_CATALOG: readonly PlatformCatalogEntry[] = [
         manualHandoffSupported: true,
         defaultWorkflowMode: 'manual_handoff',
         defaultLanguage: 'en',
+        textFormat: 'plain_text',
+        linkPolicy: 'inline',
     },
     {
         type: 'email',
@@ -269,6 +322,8 @@ export const PLATFORM_CATALOG: readonly PlatformCatalogEntry[] = [
         manualHandoffSupported: true,
         defaultWorkflowMode: 'manual_handoff',
         defaultLanguage: 'ru',
+        textFormat: 'markdown',
+        linkPolicy: 'inline',
     },
     {
         type: 'video',
@@ -279,6 +334,20 @@ export const PLATFORM_CATALOG: readonly PlatformCatalogEntry[] = [
         manualHandoffSupported: true,
         defaultWorkflowMode: 'manual_handoff',
         defaultLanguage: 'ru',
+        textFormat: 'plain_text',
+        linkPolicy: 'inline',
+    },
+    {
+        type: 'custom_manual',
+        label: 'Custom Manual Channel',
+        aliases: [],
+        deliveryClass: 'manual_only',
+        placements: ['article_cover', 'feed', 'video_cover'],
+        manualHandoffSupported: true,
+        defaultWorkflowMode: 'manual_handoff',
+        defaultLanguage: 'ru',
+        textFormat: 'markdown',
+        linkPolicy: 'inline',
     },
 ];
 
