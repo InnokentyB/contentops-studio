@@ -6,8 +6,6 @@ const file=name=>path.join(base,compiled?name.replace(/\.ts$/,'.js'):name);
 const manual={confirmation_mode:'manual',evidence_ref:'owner-manual:v1:synthetic'};
 const {OwnedPublicationStore}=require(file('services/owned_publication_store.ts'));
 const ownedState=require(file('services/owned_publication_store_state.ts'));
-const dzenGuard=require(file('services/dzen1002_runtime_store_guard.ts'));
-const {Dzen1002RuntimeStore}=require(file('services/dzen1002_runtime_store.ts'));
 const dbModule=require(file('db.ts'));
 const {vkConnectorRepository}=require(file('services/vk_connector_repository.ts'));
 const {PublicationDispatcher}=require(file('services/publishers/publication_dispatcher.ts'));
@@ -22,13 +20,6 @@ test('late owned freeze preserves manual fact and original attempt/job byte-for-
  const f=fixture();t.mock.method(ownedState,'ownedCommitted',async()=>({attempt:{status:'pending'}}));
  const store=new OwnedPublicationStore({db:f.db});
  await assert.rejects(store.freeze({attemptId:3,key:'original',jobId:'old',package:{projectId:1,taskId:2,digest:'x'}},'OWNED_PROVIDER_OUTCOME_UNCERTAIN'),/MANUAL_PUBLICATION_TRANSPORT_PRESERVED/);
- assert.equal(f.writes,0);assert.deepEqual(f.trace.slice(0,2),['lock','fact']);
-});
-test('late legacy uncertainty preserves original attempt without synthesizing delivery',async t=>{
- const f=fixture();t.mock.method(dzenGuard,'dzen1002Owner',async()=>{});
- const store=new Dzen1002RuntimeStore({db:f.db});
- await assert.rejects(store.uncertain({projectId:10,taskId:1002,actorId:'user:1',idempotencyKey:'original'},
-  {attemptId:3,key:'original',package:{projectId:10,taskId:1002}}),/MANUAL_PUBLICATION_TRANSPORT_PRESERVED/);
  assert.equal(f.writes,0);assert.deepEqual(f.trace.slice(0,2),['lock','fact']);
 });
 test('VK job projection cannot reinterpret Owner manual fact as adapter confirmation',async t=>{

@@ -49,7 +49,7 @@ function visualHarness(options: { owner?: boolean; noVisualId?: number } = {}) {
 }
 
 test('C20 repair is planner-visible but owner-only and requires exact six tasks', () => {
-    assert.equal(isToolAllowedForProfile('planner', 'ba_require_c20_publication_visuals'), true);
+    assert.equal(isToolAllowedForProfile('planner', 'ba_require_c20_publication_visuals'), false);
     assert.equal(isToolAllowedForProfile('strategist', 'ba_require_c20_publication_visuals'), false);
     assert.equal(isToolAllowedForProfile('writer', 'ba_require_c20_publication_visuals'), false);
     assert.throws(() => assertExactC20VisualSet(visualHarness().expected.slice(0, 5)), /C20_TASK_SET_MISMATCH/);
@@ -80,7 +80,7 @@ test('C20 repair rejects non-owner and NO_VISUAL_NEEDED decision without mutatio
 });
 
 test('task #971 visual repair preserves revision-bound asset and approval gate', async () => {
-    assert.equal(isToolAllowedForProfile('planner', 'ba_require_task971_publication_visual'), true);
+    assert.equal(isToolAllowedForProfile('planner', 'ba_require_task971_publication_visual'), false);
     assert.equal(isToolAllowedForProfile('strategist', 'ba_require_task971_publication_visual'), false);
     const task: any = {
         id: 971, project_id: 10, channel_id: 111, content_revision: 3,

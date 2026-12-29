@@ -5,7 +5,6 @@ import { z } from 'zod';
 import mcpPublicationService from '../../services/mcp_publication.service';
 import publicationFactService from '../../services/publication_fact.service';
 import weekPackageRepairService from '../../services/week_package_repair.service';
-import dzenTaskPublicationService from '../../services/dzen_task_publication.service';
 import threadsTaskPublicationService from '../../services/threads_task_publication.service';
 import genericThreadsReleaseService from '../../services/threads_generic_release.service';
 import {threadsReconcileSchema} from '../../services/threads_api_contract';
@@ -42,7 +41,7 @@ export async function executePublicationTaskByChannel(
     dependencies: PublicationTaskRoutingDependencies = {
         isDzenTask: () => false,
         owned: async args => (await import('../../services/publication_owned_route')).tryOwnedPublicationTask(args),
-        dzen: dzenTaskPublicationService,
+        dzen: { execute: async () => { throw new Error('[DZEN_OWNED_PUBLICATION_ROUTE_REQUIRED]'); } },
         threads: threadsTaskPublicationService,
         telegram: telegramTaskPublicationService
     },

@@ -10,7 +10,7 @@ import { resolveVkStoryPollFromTask, type VkStoryPoll } from './vk_story_poll';
 import { resolveEffectiveChannelConfig } from '../utils/channel.utils';
 import { createHash } from 'crypto';
 import { visualMetadataFromProvenance } from './visual_asset_binding.service';
-import { resolveTask1100StoryFrames, TASK1100_STORY, type TelegramStoryFrame } from './telegram_task1100_story_sequence';
+import { resolveTelegramStoryFrames, type TelegramStoryFrame } from './telegram_story_sequence';
 
 type PublicationTaskArgs = { projectId: number; taskId: number; dryRun?: boolean; idempotencyKey?: string };
 type Dependencies = {
@@ -168,7 +168,7 @@ function prepareTaskPayload(task: any, allowUnsupportedDryRun = false) {
     }
     const text = typeof task.draft_text === 'string' ? task.draft_text.trim() : '';
     if (channelType === 'vk' && !isVkPersonalStory && !text) throw new Error('[VK_TEXT_REQUIRED] VK publication text must not be empty');
-    const storyFrames = isTelegramStory ? resolveTask1100StoryFrames(task) : null;
+    const storyFrames = isTelegramStory ? resolveTelegramStoryFrames(task) : null;
     const payload = storyFrames
         ? { text: '', imageUrl: null, videoUrl: null, placement: 'feed' as const }
         : channelType === 'telegram'
@@ -184,9 +184,9 @@ function prepareTaskPayload(task: any, allowUnsupportedDryRun = false) {
 
 /** Existing non-remote classification; remote delivery is selected independently below. */
 function resolveNonRemoteTaskDelivery(task: {id: number; channel?: {type?: string} | null},
-    isTelegramStory: boolean, isVkPersonalStory: boolean): string | null {
+    isTelegramStory: boolean, isVkPersonalStory: boolean, hasStorySequence: boolean): string | null {
     const delivery = isTelegramStory
-            ? task.id === TASK1100_STORY.id ? 'mtproto_personal_story_sequence' : 'mtproto_personal_story'
+            ? hasStorySequence ? 'mtproto_personal_story_sequence' : 'mtproto_personal_story'
             : isVkPersonalStory ? 'vk_api_personal_story'
             : task.channel?.type === 'telegram' ? 'mtproto' : task.channel?.type === 'vk' ? 'vk_api' : null;
     return delivery;
@@ -266,7 +266,8 @@ export class TelegramTaskPublicationService {
         const isStory = isTelegramStory || isVkPersonalStory;
         const remoteVkReady = !isVkPersonalStory && isVkRemoteDeliveryReady(args.projectId, task.channel?.config);
         const delivery = remoteVkReady && task.channel?.type === 'vk'
-            ? 'vk_remote_adapter' : resolveNonRemoteTaskDelivery(task, isTelegramStory, isVkPersonalStory);
+            ? 'vk_remote_adapter' : resolveNonRemoteTaskDelivery(task, isTelegramStory, isVkPersonalStory,
+                isTelegramStory && Boolean(resolveTelegramStoryFrames(task)));
         if (task.publication_fact?.outcome === 'published'
             && (task.publication_fact.public_url || task.publication_fact.provider_object_id)) {
             return {

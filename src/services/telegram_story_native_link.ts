@@ -1,5 +1,5 @@
 import { Api } from 'telegram/tl';
-import type { TelegramStoryNativeLink } from './telegram_task1100_story_sequence';
+import type { TelegramStoryNativeLink } from './telegram_story_sequence';
 
 export function buildTelegramStoryMediaAreas(nativeLink?: TelegramStoryNativeLink): Api.TypeMediaArea[] | undefined {
     if (!nativeLink) return undefined;

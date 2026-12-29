@@ -15,6 +15,7 @@ const DEFAULT_PLACEMENTS: Record<string, string[]> = typeof defaultPlacementsMap
         youtube: ['video_cover', 'short'], instagram: ['feed', 'story', 'reel'],
         tiktok: ['video_cover', 'short'], hackernews: ['feed'], facebook: ['feed'],
         email: ['article_cover'], video: ['video_cover'],
+        custom_manual: ['article_cover', 'feed', 'video_cover'],
     };
 
 export type PublicationPlacementAssetContract = {

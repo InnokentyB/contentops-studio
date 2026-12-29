@@ -12,7 +12,7 @@ import {
 import * as fs from 'fs';
 import { safeResolveUploadPath } from '../../utils/path_safety';
 import { publishTelegramStorySequence } from '../telegram_story_sequence_delivery';
-import type { TelegramStoryFrame } from '../telegram_task1100_story_sequence';
+import type { TelegramStoryFrame } from '../telegram_story_sequence';
 
 export interface TelegramAccountConfig {
     telegram_channel_id: string | number | null;

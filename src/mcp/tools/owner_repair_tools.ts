@@ -7,11 +7,6 @@ import threadsCredentialAllocationService from '../../services/threads_credentia
 import { asToolResult } from './common';
 import {requestPublicationVisualReassessment,visualReassessmentSchema} from '../../services/visual_reassessment.service';
 import publicationRetirementService from '../../services/publication_retirement.service';
-import {
-    cancelTask1001Owner,
-    TASK1001_CANCELLATION_KEY,
-    TASK1001_MANIFEST_CHECKSUM
-} from '../../services/task1001_owner_cancellation.service';
 
 /**
  * Registers owner-level repair, visual overrides, and false delivery invalidation tools.
@@ -24,20 +19,6 @@ export function registerOwnerRepairTools(server: McpServer): void {
         annotations: {readOnlyHint:false,destructiveHint:false,idempotentHint:true,openWorldHint:false},
         inputSchema: visualReassessmentSchema.shape
     }, async args=>asToolResult(await requestPublicationVisualReassessment(args)));
-    server.registerTool('ba_cancel_task1001_owner', {
-        description: 'Owner-only audited CAS cancellation of exact unused p10 task1001. Requires planned/approval_required rev0 with empty copy, no acceptance, assets, fact, link or attempts, one available content_write and exactly three pending checkpoints. Changes only status to cancelled and publication_mode to retired; never publishes.',
-        annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
-        inputSchema: { projectId: z.literal(10), taskId: z.literal(1001),
-            actorId: z.string().regex(/^user:\d+$/),
-            expectedManifestChecksum: z.literal(TASK1001_MANIFEST_CHECKSUM),
-            expectedStatus: z.literal('planned'), expectedPublicationMode: z.literal('approval_required'),
-            expectedContentRevision: z.literal(0), expectedAcceptedRevision: z.null(),
-            expectedBodySha256: z.literal('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'),
-            expectedSelectedAssetId: z.null(), expectedDeliveryAttemptCount: z.literal(0),
-            expectedContentWriteState: z.literal('available'), expectedPendingCheckpointCount: z.literal(3),
-            ownerAuthorizationReference: z.string().trim().min(10).max(1000),
-            idempotencyKey: z.literal(TASK1001_CANCELLATION_KEY) }
-    }, async args => asToolResult(await cancelTask1001Owner(args)));
 
     const retirementGuards = {
         projectId: z.union([z.literal(7), z.literal(10)]),
@@ -124,94 +105,6 @@ export function registerOwnerRepairTools(server: McpServer): void {
             expectedStatus: z.string(), idempotencyKey: z.string().min(1)
         }
     }, async (args) => asToolResult(await workQueueService.requirePublicationVisual(args)));
-
-    server.registerTool('ba_require_c20_publication_visuals', {
-        description: 'Project-owner atomic repair of visual_mode=required for exactly six unpublished C20 channel-111 tasks. No content, art decision, schedule or publication change.',
-        inputSchema: {
-            projectId: z.number().int().positive(), actorId: z.string(),
-            expected: z.array(z.object({
-                taskId: z.number().int().positive(),
-                expectedContentRevision: z.number().int().nonnegative(),
-                expectedAcceptedRevision: z.number().int().nonnegative().nullable(),
-                expectedStatus: z.string(), expectedVisualState: z.string(),
-                expectedScheduleAt: z.string().datetime({ offset: true })
-            })).length(6),
-            idempotencyKey: z.string().min(1)
-        }
-    }, async (args) => asToolResult(await ownerPublicationControlsService.requireC20Visuals(args)));
-
-    server.registerTool('ba_require_task971_publication_visual', {
-        description: 'Owner-only audited CAS: set only task #971 visual_mode=required for accepted revision 3 and approved feed asset #76. Does not release or publish.',
-        inputSchema: {
-            projectId: z.number().int().positive(), actorId: z.string(),
-            taskId: z.number().int().positive(), expectedChannelId: z.number().int().positive(),
-            expectedContentRevision: z.number().int().positive(),
-            expectedAcceptedRevision: z.number().int().positive(),
-            expectedSelectedAssetId: z.number().int().positive(),
-            expectedScheduleAt: z.string().datetime({ offset: true }),
-            expectedStatus: z.string(), expectedVisualState: z.string(),
-            idempotencyKey: z.string().min(1)
-        }
-    }, async (args) => asToolResult(await ownerPublicationControlsService.requireTask971Visual(args)));
-
-    server.registerTool('ba_require_task972_publication_visual', {
-        description: 'Owner-only audited CAS for exact task #972 rev1: change only visual_mode from auto_assess to required while preserving approved decision #152 and asset #77. Does not publish.',
-        inputSchema: {
-            projectId: z.number().int().positive(), actorId: z.string(),
-            taskId: z.number().int().positive(), expectedChannelId: z.number().int().positive(),
-            expectedContentRevision: z.number().int().positive(), expectedAcceptedRevision: z.number().int().positive(),
-            expectedSelectedAssetId: z.number().int().positive(), expectedDecisionId: z.number().int().positive(),
-            expectedScheduleAt: z.string().datetime({ offset: true }),
-            expectedBodySha256: z.string().regex(/^[a-f0-9]{64}$/),
-            expectedStatus: z.string(), idempotencyKey: z.string().min(1)
-        }
-    }, async (args) => asToolResult(await ownerPublicationControlsService.requireTask972Visual(args)));
-
-    server.registerTool('ba_require_task973_publication_visual', {
-        description: 'Owner-only audited CAS for exact task #973 rev1: change only visual_mode from auto_assess to required while preserving approved decision #155 and asset #80. Does not publish.',
-        inputSchema: {
-            projectId: z.number().int().positive(), actorId: z.string(),
-            taskId: z.number().int().positive(), expectedChannelId: z.number().int().positive(),
-            expectedContentRevision: z.number().int().positive(), expectedAcceptedRevision: z.number().int().positive(),
-            expectedSelectedAssetId: z.number().int().positive(), expectedDecisionId: z.number().int().positive(),
-            expectedScheduleAt: z.string().datetime({ offset: true }),
-            expectedBodySha256: z.string().regex(/^[a-f0-9]{64}$/),
-            expectedStatus: z.string(), idempotencyKey: z.string().min(1)
-        }
-    }, async (args) => asToolResult(await ownerPublicationControlsService.requireTask973Visual(args)));
-
-    server.registerTool('ba_repair_task972_publication_metadata', {
-        description: 'Owner-only audited CAS for exact task #972 rev1: replace only stale title and brief after visual_mode is required. Preserves body, art, asset, schedule, handoff and publication mode; does not publish.',
-        inputSchema: {
-            projectId: z.number().int().positive(), actorId: z.string(), taskId: z.number().int().positive(),
-            expectedChannelId: z.number().int().positive(), expectedContentRevision: z.number().int().positive(),
-            expectedAcceptedRevision: z.number().int().positive(), expectedSelectedAssetId: z.number().int().positive(),
-            expectedDecisionId: z.number().int().positive(), expectedScheduleAt: z.string().datetime({ offset: true }),
-            expectedBodySha256: z.string().regex(/^[a-f0-9]{64}$/), expectedStatus: z.string(),
-            expectedTitle: z.string(), expectedBrief: z.string(), idempotencyKey: z.string().min(1)
-        }
-    }, async (args) => asToolResult(await ownerPublicationControlsService.repairTask972Metadata(args)));
-
-    server.registerTool('ba_bind_task960_linkedin_identity', {
-        description: 'Owner-only task-scoped CAS for #960: bind the handoff to Innokenty Bodrov personal LinkedIn profile without renaming shared channel 123 or publishing.',
-        inputSchema: {
-            projectId: z.number().int().positive(), actorId: z.string(), taskId: z.number().int().positive(),
-            expectedChannelId: z.number().int().positive(), expectedContentRevision: z.number().int().positive(),
-            expectedAcceptedRevision: z.number().int().positive(), expectedDecisionId: z.number().int().positive(),
-            expectedScheduleAt: z.string().datetime({ offset: true }),
-            expectedBodySha256: z.string().regex(/^[a-f0-9]{64}$/), expectedStatus: z.string(),
-            idempotencyKey: z.string().min(1)
-        }
-    }, async (args) => asToolResult(await ownerPublicationControlsService.bindTask960LinkedinIdentity(args)));
-
-    server.registerTool('ba_create_task970_t72_checkpoint', {
-        description: 'Owner-only idempotent creation of the exact manual t72h metric checkpoint for published task #970/fact #345. Preserves t24h/t7d and publication state.',
-        inputSchema: {
-            projectId: z.number().int().positive(), actorId: z.string(), taskId: z.number().int().positive(),
-            expectedChannelId: z.number().int().positive(), expectedFactId: z.number().int().positive(),
-            scheduledFor: z.string().datetime({ offset: true }), idempotencyKey: z.string().min(1)
-        }
-    }, async (args) => asToolResult(await ownerPublicationControlsService.createTask970T72Checkpoint(args)));
 
     const publishedChannelRepairGuards = {
         projectId: z.number().int().positive(),
