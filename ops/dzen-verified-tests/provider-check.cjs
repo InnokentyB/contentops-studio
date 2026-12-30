@@ -9,6 +9,6 @@ run('git',['apply',evidence+'/provider.patch']);
 run('/opt/planner/node_modules/.bin/tsc',['-p',root+'/services/provider-delivery/tsconfig.json','--outDir','/opt/planner/rpd-dist']);
 fs.symlinkSync('/opt/planner/rpd-dist',root+'/rpd-dist','dir');
 process.env.TS_NODE_PROJECT=root+'/services/provider-delivery/tsconfig.json';
-const tests=['provider-delivery','provider-delivery-journal','provider-delivery-runner','provider-delivery-storage-fault','provider-delivery-runtime','provider-delivery-observation','provider-delivery-tracing','vk-publication-verification','vk-clip-readback','vk-wall-readback','dzen-native-verification','dzen-verification-route','dzen-rollback-compatibility','dzen-write-fence'];
+const tests=['provider-delivery','provider-delivery-journal','provider-delivery-runner','provider-delivery-storage-fault','provider-delivery-runtime','provider-delivery-observation','provider-delivery-tracing','vk-publication-verification','vk-clip-readback','vk-wall-readback','dzen-native-verification','dzen-verification-route','dzen-rollback-compatibility','dzen-write-fence','dzen-editor-open'];
 run(process.execPath,['--test','--test-concurrency=1',...tests.map(name=>path.join(root,'tests/tdpd',name+'.test.cjs'))]);
 if(process.env.PROVIDER_EXPORT_DIR){if(process.env.PROVIDER_EXPORT_DIR!=='/exports')throw Error('Export must use the explicit isolated /exports mount');fs.cpSync('/opt/planner/rpd-dist','/exports',{recursive:true});}

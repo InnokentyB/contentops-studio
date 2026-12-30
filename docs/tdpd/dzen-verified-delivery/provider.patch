@@ -1,5 +1,5 @@
 diff --git a/services/provider-delivery/src/capabilities.ts b/services/provider-delivery/src/capabilities.ts
-index 01f36f69..7d3bc099 100644
+index 01f36f69..910e3500 100644
 --- a/services/provider-delivery/src/capabilities.ts
 +++ b/services/provider-delivery/src/capabilities.ts
 @@ -13,7 +13,7 @@ export function registerDeliveryCapabilities(
@@ -7,7 +7,7 @@ index 01f36f69..7d3bc099 100644
      const hash = createHash('sha256');
      const ext = __filename.slice(__filename.lastIndexOf('.'));
 -    for (const name of ['runtime', 'runner', 'contract', 'vk-browser-adapter', 'vk-media-download', 'dzen-browser-adapter', 'journal', 'delivery-trace', 'trace-route', 'reconcile-route', 'clip-processing', 'vk-clip-readback', 'vk-publication-verification', 'vk-native-observation', 'vk-verification-route', 'capabilities']) {
-+    for (const name of ['runtime', 'runner', 'contract', 'vk-browser-adapter', 'vk-media-download', 'dzen-browser-adapter', 'journal', 'delivery-trace', 'trace-route', 'reconcile-route', 'clip-processing', 'vk-clip-readback', 'vk-publication-verification', 'vk-native-observation', 'vk-verification-route', 'dzen-write-fence', 'dzen-editor-inspection', 'dzen-public-url', 'dzen-native-verification', 'dzen-native-reader', 'dzen-native-receipt', 'dzen-verification-route', 'capabilities']) {
++    for (const name of ['runtime', 'runner', 'contract', 'vk-browser-adapter', 'vk-media-download', 'dzen-browser-adapter', 'journal', 'delivery-trace', 'trace-route', 'reconcile-route', 'clip-processing', 'vk-clip-readback', 'vk-publication-verification', 'vk-native-observation', 'vk-verification-route', 'dzen-write-fence', 'dzen-request-binding', 'dzen-media-download', 'dzen-editor-open', 'dzen-editor-inspection', 'dzen-public-url', 'dzen-native-verification', 'dzen-native-reader', 'dzen-native-receipt', 'dzen-verification-route', 'capabilities']) {
          hash.update(readFileSync(join(__dirname, name + ext)));
      }
      const buildSha256 = hash.digest('hex');
@@ -69,7 +69,7 @@ index 5f5525ab..04d76f98 100644
      if (!valid || url.username || url.password || url.port || url.search || url.hash) throw Error('RPD_RECEIPT');
      return receipt;
 diff --git a/services/provider-delivery/src/delivery-trace.ts b/services/provider-delivery/src/delivery-trace.ts
-index 717cdbca..3a878758 100644
+index 717cdbca..c65d529c 100644
 --- a/services/provider-delivery/src/delivery-trace.ts
 +++ b/services/provider-delivery/src/delivery-trace.ts
 @@ -1,9 +1,9 @@
@@ -80,19 +80,19 @@ index 717cdbca..3a878758 100644
 +export const deliveryPhase = z.enum(['admission', 'adapter', 'media_download', 'browser_launch', 'session_check', 'inventory_before', 'composer_open', 'clip_menu', 'video_upload', 'image_upload', 'caption_wait', 'caption_fill', 'processing_wait', 'submit_control', 'submit_click', 'readback', 'mutation_intent', 'submit_intent', 'receipt_store', 'custody', 'cleanup', 'completed']);
  export type DeliveryPhase = z.infer<typeof deliveryPhase>;
 -const codes = ['RPD_OK', 'RPD_OPERATION_FAILED', 'RPD_BROWSER_LAUNCH', 'RPD_DEADLINE', 'RPD_CANCELLED', 'RPD_RECOVERY', 'RPD_STORAGE', 'RPD_RECEIPT', 'RPD_RECEIPT_CONFLICT', 'RPD_CLEANUP_FAILED', 'RPD_LOGIN_REQUIRED', 'RPD_CHALLENGE_REQUIRED', 'RPD_VK_READBACK_MISSING', 'RPD_VK_NATIVE_DOM_UNCONFIRMED', 'RPD_VK_NATIVE_NAVIGATION_UNCONFIRMED', 'RPD_VK_READBACK_AMBIGUOUS', 'RPD_VK_CLIP_READBACK_MISSING', 'RPD_VK_CLIP_READBACK_NAVIGATION_FAILED', 'RPD_VK_CLIP_READBACK_DOM_FAILED', 'RPD_VK_VIDEO_REQUIRED', 'RPD_VK_TEXT', 'RPD_MEDIA_ORIGIN', 'RPD_MEDIA_SIZE', 'RPD_MEDIA_TYPE', 'RPD_MEDIA_FETCH', 'RPD_TRACE_OVERFLOW', 'RPD_TRACE_PHASE', 'RPD_TRACE_STORAGE', 'RPD_VK_PROCESSING_NOT_READY', 'RPD_UI_TIMEOUT', 'RPD_VIDEO_ORIGIN', 'RPD_VIDEO_FETCH', 'RPD_VIDEO_SIZE', 'RPD_VIDEO_TYPE', 'RPD_IMAGE_URL', 'RPD_IMAGE_FETCH', 'RPD_IMAGE_SIZE'] as const;
-+const codes = ['RPD_OK', 'RPD_OPERATION_FAILED', 'RPD_BROWSER_LAUNCH', 'RPD_DEADLINE', 'RPD_CANCELLED', 'RPD_RECOVERY', 'RPD_STORAGE', 'RPD_RECEIPT', 'RPD_RECEIPT_CONFLICT', 'RPD_CLEANUP_FAILED', 'RPD_LOGIN_REQUIRED', 'RPD_CHALLENGE_REQUIRED', 'RPD_VK_READBACK_MISSING', 'RPD_VK_NATIVE_DOM_UNCONFIRMED', 'RPD_VK_NATIVE_NAVIGATION_UNCONFIRMED', 'RPD_VK_READBACK_AMBIGUOUS', 'RPD_VK_CLIP_READBACK_MISSING', 'RPD_VK_CLIP_READBACK_NAVIGATION_FAILED', 'RPD_VK_CLIP_READBACK_DOM_FAILED', 'RPD_VK_VIDEO_REQUIRED', 'RPD_VK_TEXT', 'RPD_MEDIA_ORIGIN', 'RPD_MEDIA_SIZE', 'RPD_MEDIA_TYPE', 'RPD_MEDIA_FETCH', 'RPD_TRACE_OVERFLOW', 'RPD_TRACE_PHASE', 'RPD_TRACE_STORAGE', 'RPD_VK_PROCESSING_NOT_READY', 'RPD_UI_TIMEOUT', 'RPD_VIDEO_ORIGIN', 'RPD_VIDEO_FETCH', 'RPD_VIDEO_SIZE', 'RPD_VIDEO_TYPE', 'RPD_IMAGE_URL', 'RPD_IMAGE_FETCH', 'RPD_IMAGE_SIZE', 'RPD_DZEN_IDENTITY_UNCONFIRMED', 'RPD_DZEN_IMAGE_HASH_REQUIRED', 'RPD_DZEN_IMAGE_HASH_MISMATCH', 'RPD_DZEN_IMAGE_IDENTITY_UNCONFIRMED', 'RPD_DZEN_TITLE', 'RPD_DZEN_TEXT', 'RPD_DZEN_ACCOUNT_INVALID', 'RPD_TEMP_CLEANUP_FAILED', 'RPD_DZEN_VERIFICATION_PROTOCOL_REQUIRED', 'RPD_DZEN_WRITE_FENCE_VIOLATION', 'RPD_DZEN_SUBMIT_NOT_OBSERVED', 'RPD_DZEN_FORMAT_NOT_VERIFIED'] as const;
++const codes = ['RPD_OK', 'RPD_OPERATION_FAILED', 'RPD_BROWSER_LAUNCH', 'RPD_DEADLINE', 'RPD_CANCELLED', 'RPD_RECOVERY', 'RPD_STORAGE', 'RPD_RECEIPT', 'RPD_RECEIPT_CONFLICT', 'RPD_CLEANUP_FAILED', 'RPD_LOGIN_REQUIRED', 'RPD_CHALLENGE_REQUIRED', 'RPD_VK_READBACK_MISSING', 'RPD_VK_NATIVE_DOM_UNCONFIRMED', 'RPD_VK_NATIVE_NAVIGATION_UNCONFIRMED', 'RPD_VK_READBACK_AMBIGUOUS', 'RPD_VK_CLIP_READBACK_MISSING', 'RPD_VK_CLIP_READBACK_NAVIGATION_FAILED', 'RPD_VK_CLIP_READBACK_DOM_FAILED', 'RPD_VK_VIDEO_REQUIRED', 'RPD_VK_TEXT', 'RPD_MEDIA_ORIGIN', 'RPD_MEDIA_SIZE', 'RPD_MEDIA_TYPE', 'RPD_MEDIA_FETCH', 'RPD_TRACE_OVERFLOW', 'RPD_TRACE_PHASE', 'RPD_TRACE_STORAGE', 'RPD_VK_PROCESSING_NOT_READY', 'RPD_UI_TIMEOUT', 'RPD_VIDEO_ORIGIN', 'RPD_VIDEO_FETCH', 'RPD_VIDEO_SIZE', 'RPD_VIDEO_TYPE', 'RPD_IMAGE_URL', 'RPD_IMAGE_FETCH', 'RPD_IMAGE_SIZE', 'RPD_DZEN_IDENTITY_UNCONFIRMED', 'RPD_DZEN_IMAGE_HASH_REQUIRED', 'RPD_DZEN_IMAGE_HASH_MISMATCH', 'RPD_DZEN_IMAGE_IDENTITY_UNCONFIRMED', 'RPD_DZEN_TITLE', 'RPD_DZEN_TEXT', 'RPD_DZEN_ACCOUNT_INVALID', 'RPD_TEMP_CLEANUP_FAILED', 'RPD_DZEN_VERIFICATION_PROTOCOL_REQUIRED', 'RPD_DZEN_WRITE_FENCE_VIOLATION', 'RPD_DZEN_SUBMIT_NOT_OBSERVED', 'RPD_DZEN_FORMAT_NOT_VERIFIED', 'RPD_DZEN_DRAFT_RETENTION_REQUIRED', 'RPD_DZEN_CREATE_AUTH_REQUIRED', 'RPD_DZEN_CREATE_FORBIDDEN', 'RPD_DZEN_CREATE_RATE_LIMITED', 'RPD_DZEN_CREATE_HTTP_FAILED', 'RPD_DZEN_EDITOR_NOT_OPENED', 'RPD_DZEN_EDITOR_AMBIGUOUS'] as const;
  export const deliveryCode = z.enum(codes);
  export function safeDeliveryCode(error: unknown): z.infer<typeof deliveryCode> {
      if (error instanceof Error && error.name === 'TimeoutError') return 'RPD_UI_TIMEOUT';
 diff --git a/services/provider-delivery/src/dzen-browser-adapter.ts b/services/provider-delivery/src/dzen-browser-adapter.ts
-index cbcd44c3..70bdb0c6 100644
+index cbcd44c3..646e5c5c 100644
 --- a/services/provider-delivery/src/dzen-browser-adapter.ts
 +++ b/services/provider-delivery/src/dzen-browser-adapter.ts
-@@ -1,20 +1,22 @@
- import {mkdirSync, unlinkSync, writeFileSync} from 'node:fs';
+@@ -1,31 +1,29 @@
+-import {mkdirSync, unlinkSync, writeFileSync} from 'node:fs';
++import {unlinkSync} from 'node:fs';
  import {join} from 'node:path';
 -import {randomBytes} from 'node:crypto';
-+import {randomBytes,createHash} from 'node:crypto';
  import {chromium, type BrowserContext, type Page} from 'playwright';
  import {
 -    checkedReceipt,
@@ -113,43 +113,88 @@ index cbcd44c3..70bdb0c6 100644
 +import type {DeliveryPhase} from './delivery-trace';
 +import {originalDzenEditorUrl} from './dzen-public-url';
 +import {DzenWriteFence} from './dzen-write-fence';
-+import {vkClipMediaOrigins} from './vk-media-download';
++import {downloadBoundedDzenImage} from './dzen-media-download';
 +import {inspectDzenEditor} from './dzen-editor-inspection';
++import {openDzenEditor,clickDzenArticleCreation} from './dzen-editor-open';
 +export {dzenReceiptCodec} from './dzen-native-receipt';
  
  const DZEN_ORIGIN = 'https://dzen.ru';
  const SAFE_DZEN_ID_RE = /^[A-Za-z0-9_-]{1,200}$/;
-@@ -69,18 +71,17 @@ async function detectLoginRequired(page: Page): Promise<boolean> {
+-const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+ const MAX_TITLE_CHARS = 1000;
+ const MAX_BODY_CHARS = 50000;
+ 
+ const SELECTORS = {
+-    addButton: '[data-testid="add-publication-button"]',
+-    articleChoice: '[role="button"][aria-label="Написать статью"]',
+-    postChoice: '[role="button"][aria-label="Написать пост"]',
+     titleEditor: '[contenteditable="true"][role="textbox"]:has(h1[data-block="true"])',
+     bodyEditor: '[contenteditable="true"][role="textbox"]:has(.zen-editor-block)',
+     fallbackEditor: '[contenteditable="true"][role="textbox"]',
+@@ -34,8 +32,6 @@ const SELECTORS = {
+     confirmPublish: '[data-testid="publish-btn"]',
+ } as const;
+ 
+-const ARTICLE_CHOICE_RE = /написать статью|статья|write article/i;
+-const POST_CHOICE_RE = /написать пост|пост|создать пост|write post/i;
+ const PUBLISH_BUTTON_RE = /^опубликовать$|^publish$/i;
+ 
+ function studioUrlFromAccountId(accountId: string): {accountId: string; url: string} {
+@@ -69,52 +65,7 @@ async function detectLoginRequired(page: Page): Promise<boolean> {
  
  async function detectChallengeRequired(page: Page): Promise<boolean> {
      if (/showcaptcha|\/challenge/i.test(page.url())) return true;
 -    const body = await page.locator('body').first().innerText().catch(() => '');
 -    return /я не робот|подтвердите, что запросы отправляли вы|вы не робот|verify (?:that )?you(?:'|’)re human|captcha/i.test(body);
+-}
+-
+-async function downloadBoundedDzenImage(imageUrl: string, tmpDir: string, signal: AbortSignal): Promise<string> {
+-    let parsed: URL;
+-    try {
+-        parsed = new URL(imageUrl);
+-    } catch {
+-        throw Error('RPD_IMAGE_URL');
+-    }
+-    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port) {
+-        throw Error('RPD_IMAGE_URL');
+-    }
+-    const response = await fetch(parsed, {signal, redirect: 'error'});
+-    if (!response.ok || !response.body) throw Error('RPD_IMAGE_FETCH');
+-    const declared = Number(response.headers.get('content-length') ?? '0');
+-    if (!Number.isFinite(declared) || declared > MAX_IMAGE_BYTES) throw Error('RPD_IMAGE_SIZE');
+-
+-    const reader = response.body.getReader();
+-    const parts: Uint8Array[] = [];
+-    let total = 0;
+-    try {
+-        while (true) {
+-            if (signal.aborted) throw Error('RPD_CANCELLED');
+-            const part = await reader.read();
+-            if (part.done) break;
+-            total += part.value.byteLength;
+-            if (total > MAX_IMAGE_BYTES) throw Error('RPD_IMAGE_SIZE');
+-            parts.push(part.value);
+-        }
+-    } finally {
+-        try {
+-            await reader.cancel();
+-        } finally {
+-            reader.releaseLock();
+-        }
+-    }
+-    if (total === 0) throw Error('RPD_IMAGE_SIZE');
+-    const buf = Buffer.concat(parts, total);
+-    const ct = (response.headers.get('content-type') ?? '').toLowerCase();
+-    const ext = ct.includes('png') ? '.png' : ct.includes('webp') ? '.webp' : '.jpg';
+-    mkdirSync(tmpDir, {recursive: true, mode: 0o700});
+-    const tempPath = join(tmpDir, `dzen-img-${randomBytes(8).toString('hex')}${ext}`);
+-    writeFileSync(tempPath, buf, {mode: 0o600});
+-    return tempPath;
 +    return page.locator('iframe[src*="captcha"], input[name="captcha"], form[action*="captcha"]').first().isVisible();
  }
  
--async function downloadBoundedDzenImage(imageUrl: string, tmpDir: string, signal: AbortSignal): Promise<string> {
-+async function downloadBoundedDzenImage(imageUrl: string, tmpDir: string, signal: AbortSignal,expectedSha256:string): Promise<string> {
-     let parsed: URL;
-     try {
-         parsed = new URL(imageUrl);
-     } catch {
-         throw Error('RPD_IMAGE_URL');
-     }
--    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port) {
-+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port || !vkClipMediaOrigins().includes(parsed.hostname.toLowerCase())) {
-         throw Error('RPD_IMAGE_URL');
-     }
-     const response = await fetch(parsed, {signal, redirect: 'error'});
-@@ -109,6 +110,7 @@ async function downloadBoundedDzenImage(imageUrl: string, tmpDir: string, signal
-     }
-     if (total === 0) throw Error('RPD_IMAGE_SIZE');
-     const buf = Buffer.concat(parts, total);
-+    if(createHash('sha256').update(buf).digest('hex')!==expectedSha256)throw Error('RPD_DZEN_IMAGE_HASH_MISMATCH');
-     const ct = (response.headers.get('content-type') ?? '').toLowerCase();
-     const ext = ct.includes('png') ? '.png' : ct.includes('webp') ? '.webp' : '.jpg';
-     mkdirSync(tmpDir, {recursive: true, mode: 0o700});
-@@ -132,6 +134,7 @@ export class DzenBrowserDeliveryAdapter implements DeliveryAdapter {
+ export class DzenBrowserDeliveryAdapter implements DeliveryAdapter {
+@@ -132,6 +83,7 @@ export class DzenBrowserDeliveryAdapter implements DeliveryAdapter {
              headless: true,
              viewport: {width: 1280, height: 900},
              chromiumSandbox: true,
@@ -157,12 +202,12 @@ index cbcd44c3..70bdb0c6 100644
              args: ['--disable-dev-shm-usage', '--disable-gpu', '--disable-extensions', '--password-store=basic'],
          });
          return this.context;
-@@ -154,13 +157,16 @@ export class DzenBrowserDeliveryAdapter implements DeliveryAdapter {
+@@ -154,13 +106,17 @@ export class DzenBrowserDeliveryAdapter implements DeliveryAdapter {
  
      async publish(
          packet: DeliveryPackage,
 -        hooks: {beforeMutation(): Promise<void>; beforeSubmit(observation?: SubmitObservation): Promise<void>},
-+        hooks: {beforeMutation(): Promise<void>; beforeSubmit(observation?: SubmitObservation): Promise<void>;phase?(phase:DeliveryPhase):void},
++        hooks: {beforeMutation(): Promise<void>; beforeSubmit(observation?: SubmitObservation): Promise<void>;observeDraft?(observation:SubmitObservation):Promise<void>;phase?(phase:DeliveryPhase):void},
          signal: AbortSignal,
      ): Promise<DeliveryReceipt> {
 +        if(packet.operation!=='deliver_verified')throw Error('RPD_DZEN_VERIFICATION_PROTOCOL_REQUIRED');
@@ -172,10 +217,11 @@ index cbcd44c3..70bdb0c6 100644
              ? 'post'
              : 'article';
 +        if(placement==='post')throw Error('RPD_DZEN_FORMAT_NOT_VERIFIED');
++        const observeDraft=hooks.observeDraft;if(!observeDraft)throw Error('RPD_DZEN_DRAFT_RETENTION_REQUIRED');
          const title = typeof packet.payload.title === 'string' ? packet.payload.title.trim() : '';
          const rawBody = typeof packet.payload.body === 'string'
              ? packet.payload.body
-@@ -171,6 +177,8 @@ export class DzenBrowserDeliveryAdapter implements DeliveryAdapter {
+@@ -171,6 +127,8 @@ export class DzenBrowserDeliveryAdapter implements DeliveryAdapter {
          const imageUrl = typeof packet.payload.imageUrl === 'string' && packet.payload.imageUrl.trim()
              ? packet.payload.imageUrl.trim()
              : undefined;
@@ -184,7 +230,7 @@ index cbcd44c3..70bdb0c6 100644
  
          if (placement === 'article' && (!title || title.length > MAX_TITLE_CHARS)) {
              throw Error('RPD_DZEN_TITLE');
-@@ -182,22 +190,28 @@ export class DzenBrowserDeliveryAdapter implements DeliveryAdapter {
+@@ -182,47 +140,30 @@ export class DzenBrowserDeliveryAdapter implements DeliveryAdapter {
          let tempImagePath: string | undefined;
          try {
              if (imageUrl) {
@@ -196,8 +242,12 @@ index cbcd44c3..70bdb0c6 100644
  
 +            hooks.phase?.('browser_launch');
              const ctx = await this.launchContext();
-             const page = ctx.pages()[0] ?? await ctx.newPage();
-+            await page.route('**/*',route=>fence.allows(route.request().method(),route.request().url(),extractObjectIdFromUrl(page.url(),accountId))?route.continue():route.abort());
+-            const page = ctx.pages()[0] ?? await ctx.newPage();
++            let page = ctx.pages()[0] ?? await ctx.newPage();const initialPages=new Set(ctx.pages());
++            await ctx.routeWebSocket('**/*',socket=>socket.close());
++            await ctx.route('**/*',route=>{const request=route.request();let actorPage:Page|undefined;try{actorPage=request.frame().page();}catch{actorPage=undefined;}
++                if(!['GET','HEAD','OPTIONS'].includes(request.method())&&(!actorPage||(actorPage!==page&&initialPages.has(actorPage))))return route.abort();
++                return fence.allows(request.method(),request.url(),extractObjectIdFromUrl(actorPage?.url()??page.url(),accountId),request.postData())?route.continue():route.abort();});
 +            hooks.phase?.('session_check');
              await page.goto(studioUrl, {waitUntil: 'domcontentloaded', timeout: 45000});
              await page.waitForTimeout(1500);
@@ -208,14 +258,40 @@ index cbcd44c3..70bdb0c6 100644
 -            await hooks.beforeMutation();
 +            hooks.phase?.('composer_open');
  
-             const addBtn = page.locator(SELECTORS.addButton).first();
-             await addBtn.waitFor({state: 'visible', timeout: 15000});
-+            await hooks.beforeMutation();
-+            fence.beginEditing();
-             await addBtn.click();
+-            const addBtn = page.locator(SELECTORS.addButton).first();
+-            await addBtn.waitFor({state: 'visible', timeout: 15000});
+-            await addBtn.click();
+-
+-            if (placement === 'article') {
+-                const choice = page.locator(SELECTORS.articleChoice).first();
+-                if (await choice.isVisible().catch(() => false)) {
+-                    await choice.click();
+-                } else {
+-                    const fallbackChoice = page.getByRole('button', {name: ARTICLE_CHOICE_RE}).first();
+-                    await fallbackChoice.waitFor({state: 'visible', timeout: 10000});
+-                    await fallbackChoice.click();
+-                }
+-            } else {
+-                const choice = page.locator(SELECTORS.postChoice).first();
+-                if (await choice.isVisible().catch(() => false)) {
+-                    await choice.click();
+-                } else {
+-                    const fallbackChoice = page.getByRole('button', {name: POST_CHOICE_RE}).first();
+-                    await fallbackChoice.waitFor({state: 'visible', timeout: 10000});
+-                    await fallbackChoice.click();
+-                }
+-            }
+-
+-            await page.waitForURL(new RegExp(`/profile/editor/id/${accountId}/[A-Za-z0-9_-]+/edit`), {timeout: 20000});
+-            const objectId = extractObjectIdFromUrl(page.url(), accountId);
+-            if (!objectId) throw Error('RPD_OBSERVATION');
++            const entered=await openDzenEditor(ctx,page,accountId,()=>clickDzenArticleCreation(page,async()=>{await hooks.beforeMutation();fence.beginEditing();}),signal,()=>fence.deniedMutation);
++            page=entered.page;const objectId=entered.objectId;
++            await observeDraft({objectId,accountId,editorUrl:entered.editorUrl});
  
              if (placement === 'article') {
-@@ -231,6 +245,7 @@ export class DzenBrowserDeliveryAdapter implements DeliveryAdapter {
+                 const titleBox = page.locator(SELECTORS.titleEditor).first();
+@@ -231,6 +172,7 @@ export class DzenBrowserDeliveryAdapter implements DeliveryAdapter {
              }
  
              const bodyBox = page.locator(SELECTORS.bodyEditor).first();
@@ -223,7 +299,7 @@ index cbcd44c3..70bdb0c6 100644
              if (await bodyBox.isVisible().catch(() => false)) {
                  await bodyBox.fill(body);
              } else {
-@@ -241,51 +256,83 @@ export class DzenBrowserDeliveryAdapter implements DeliveryAdapter {
+@@ -241,51 +183,83 @@ export class DzenBrowserDeliveryAdapter implements DeliveryAdapter {
              }
  
              if (tempImagePath) {
@@ -335,10 +411,12 @@ index cbcd44c3..70bdb0c6 100644
  }
 diff --git a/services/provider-delivery/src/dzen-editor-inspection.ts b/services/provider-delivery/src/dzen-editor-inspection.ts
 new file mode 100644
-index 00000000..bef1564a
+index 00000000..238fb2f7
 --- /dev/null
 +++ b/services/provider-delivery/src/dzen-editor-inspection.ts
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,90 @@
++import {dzenPublisherBinding} from './dzen-request-binding';
++export {dzenPublisherBinding} from './dzen-request-binding';
 +import type {BrowserContext,Page,Request,Response} from 'playwright';
 +import {z} from 'zod';
 +const pathWords=new Set(['editor-api','v1','v2','v3','v4','profile','editor','id','publisher','publishers','publication','publications','article','articles','post','posts','create','new','edit','draft','drafts','publish','save','add-image','status','client-error-proxy','add-publication','create-publication','create-article','new-publication','new-article','create-draft',':account',':object',':other']);
@@ -349,12 +427,6 @@ index 00000000..bef1564a
 +    const u=new URL(value);if(u.origin!=='https://dzen.ru'||!/^\/(?:editor-api\/|profile\/editor\/id\/)/.test(u.pathname))return null;
 +    const parts=u.pathname.split('/').filter(Boolean);if(parts.length>16)return null;
 +    return '/'+parts.map(s=>s===accountId?':account':/^[a-f0-9]{24}$/i.test(s)?':object':pathWords.has(s)?s:':other').join('/');
-+}
-+export function dzenPublisherBinding(body:string|null,accountId:string):'matched'|'mismatched'|'not_present'|'unreadable'{
-+    if(body===null)return'not_present';if(body.length>65536)return'unreadable';
-+    let value:unknown;try{value=JSON.parse(body);}catch{return'unreadable';}
-+    if(!value||typeof value!=='object'||Array.isArray(value))return'unreadable';
-+    if(!('publisherId' in value))return'not_present';return value.publisherId===accountId?'matched':'mismatched';
 +}
 +/** Lazy UI code may load; navigation, API reads/writes and non-static resources never leave the probe. */
 +export function dzenProbeAssetAllowed(request:Pick<Request,'method'|'url'|'resourceType'>):boolean {
@@ -433,6 +505,109 @@ index 00000000..bef1564a
 +    const articleTarget=popupCount>1?'ambiguous':popupCount===1?'blank':kinds.has('editor_navigation')?'same':seen.articleTarget;
 +    return dzenEditorInspectionSchema.parse({protocol:'dzen-editor-inspection/1',accountMatched:true,...seen,articleTarget,blockedWrites,creationProbe:'static_assets_only',popupCount,creationRequestKinds:[...kinds],creationRequests:[...requests.values()],probeTruncated});
 +}
+diff --git a/services/provider-delivery/src/dzen-editor-open.ts b/services/provider-delivery/src/dzen-editor-open.ts
+new file mode 100644
+index 00000000..7729a37b
+--- /dev/null
++++ b/services/provider-delivery/src/dzen-editor-open.ts
+@@ -0,0 +1,41 @@
++import type {BrowserContext,Page,Response} from 'playwright';
++import {dzenPublisherBinding} from './dzen-request-binding';
++function nativeEditor(page:Page,accountId:string):{page:Page;objectId:string;editorUrl:string}|null {
++    if(page.isClosed())return null;const u=new URL(page.url()),prefix=`/profile/editor/id/${accountId}/`;
++    if(u.origin!=='https://dzen.ru'||!u.pathname.startsWith(prefix))return null;
++    const parts=u.pathname.slice(prefix.length).split('/'),objectId=parts[0];
++    if(parts.length!==2||parts[1]!=='edit'||!/^[\w-]{1,200}$/.test(objectId)||['article','post','new','publications'].includes(objectId))return null;
++    return{page,objectId,editorUrl:u.origin+u.pathname};
++}
++function createFailure(status:number):string|null {
++    return status===401?'RPD_DZEN_CREATE_AUTH_REQUIRED':status===403?'RPD_DZEN_CREATE_FORBIDDEN':status===429?'RPD_DZEN_CREATE_RATE_LIMITED':status>=400?'RPD_DZEN_CREATE_HTTP_FAILED':null;
++}
++export async function clickDzenArticleCreation(page:Page,beforeMutation:()=>Promise<void>):Promise<void>{
++    const add=page.locator('[data-testid="add-publication-button"]').first();await add.waitFor({state:'visible',timeout:15000});
++    await beforeMutation();await add.click();
++    const choice=page.locator('[role="button"][aria-label="Написать статью"]').first();
++    if(await choice.isVisible())await choice.click();
++    else{const fallback=page.getByRole('button',{name:/написать статью|статья|write article/i}).first();await fallback.waitFor({state:'visible',timeout:10000});await fallback.click();}
++}
++/** Follow only this UI action's page/new popup after its bound Create response; never adopt an older editor tab. */
++export async function openDzenEditor(context:BrowserContext,page:Page,accountId:string,create:()=>Promise<void>,signal:AbortSignal,blocked:()=>boolean){
++    const existing=new Set(context.pages()),deadline=Date.now()+20000;let status:number|undefined;
++    const observed=(response:Response):void=>{
++        const request=response.request(),u=new URL(request.url());
++        if(request.method()!=='POST'||u.origin!=='https://dzen.ru')return;
++        if(u.pathname===`/editor-api/v2/publisher/${accountId}/publication`||(u.pathname==='/editor-api/v2/add-publication'&&dzenPublisherBinding(request.postData(),accountId)==='matched'))status=response.status();
++    };
++    context.on('response',observed);
++    try{
++        await create();
++        while(Date.now()<deadline&&!signal.aborted){
++            if(status!==undefined){const code=createFailure(status);if(code)throw Error(code);}
++            if(blocked())throw Error('RPD_DZEN_WRITE_FENCE_VIOLATION');
++            const candidates=context.pages().filter(p=>p===page||!existing.has(p)).flatMap(p=>{const value=nativeEditor(p,accountId);return value?[value]:[];});
++            if(candidates.length>1)throw Error('RPD_DZEN_EDITOR_AMBIGUOUS');
++            if(candidates.length===1&&status!==undefined&&status>=200&&status<400)return candidates[0];
++            await new Promise(resolve=>setTimeout(resolve,50));
++        }
++        throw Error(signal.aborted?'RPD_CANCELLED':'RPD_DZEN_EDITOR_NOT_OPENED');
++    }finally{context.off('response',observed);}
++}
+diff --git a/services/provider-delivery/src/dzen-media-download.ts b/services/provider-delivery/src/dzen-media-download.ts
+new file mode 100644
+index 00000000..7d769378
+--- /dev/null
++++ b/services/provider-delivery/src/dzen-media-download.ts
+@@ -0,0 +1,50 @@
++import {mkdirSync,writeFileSync} from 'node:fs';
++import {join} from 'node:path';
++import {randomBytes,createHash} from 'node:crypto';
++import {vkClipMediaOrigins} from './vk-media-download';
++const MAX_IMAGE_BYTES=10*1024*1024;
++export async function downloadBoundedDzenImage(imageUrl: string, tmpDir: string, signal: AbortSignal,expectedSha256:string): Promise<string> {
++    let parsed: URL;
++    try {
++        parsed = new URL(imageUrl);
++    } catch {
++        throw Error('RPD_IMAGE_URL');
++    }
++    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port || !vkClipMediaOrigins().includes(parsed.hostname.toLowerCase())) {
++        throw Error('RPD_IMAGE_URL');
++    }
++    const response = await fetch(parsed, {signal, redirect: 'error'});
++    if (!response.ok || !response.body) throw Error('RPD_IMAGE_FETCH');
++    const declared = Number(response.headers.get('content-length') ?? '0');
++    if (!Number.isFinite(declared) || declared > MAX_IMAGE_BYTES) throw Error('RPD_IMAGE_SIZE');
++
++    const reader = response.body.getReader();
++    const parts: Uint8Array[] = [];
++    let total = 0;
++    try {
++        while (true) {
++            if (signal.aborted) throw Error('RPD_CANCELLED');
++            const part = await reader.read();
++            if (part.done) break;
++            total += part.value.byteLength;
++            if (total > MAX_IMAGE_BYTES) throw Error('RPD_IMAGE_SIZE');
++            parts.push(part.value);
++        }
++    } finally {
++        try {
++            await reader.cancel();
++        } finally {
++            reader.releaseLock();
++        }
++    }
++    if (total === 0) throw Error('RPD_IMAGE_SIZE');
++    const buf = Buffer.concat(parts, total);
++    if(createHash('sha256').update(buf).digest('hex')!==expectedSha256)throw Error('RPD_DZEN_IMAGE_HASH_MISMATCH');
++    const ct = (response.headers.get('content-type') ?? '').toLowerCase();
++    const ext = ct.includes('png') ? '.png' : ct.includes('webp') ? '.webp' : '.jpg';
++    mkdirSync(tmpDir, {recursive: true, mode: 0o700});
++    const tempPath = join(tmpDir, `dzen-img-${randomBytes(8).toString('hex')}${ext}`);
++    writeFileSync(tempPath, buf, {mode: 0o600});
++    return tempPath;
++}
++
 diff --git a/services/provider-delivery/src/dzen-native-reader.ts b/services/provider-delivery/src/dzen-native-reader.ts
 new file mode 100644
 index 00000000..680f4d9b
@@ -573,6 +748,19 @@ index 00000000..d94e468e
 +        return `https://dzen.ru${u.pathname.replace(/\/$/,'')}`;
 +    }catch{return null;}
 +}
+diff --git a/services/provider-delivery/src/dzen-request-binding.ts b/services/provider-delivery/src/dzen-request-binding.ts
+new file mode 100644
+index 00000000..dfa4289d
+--- /dev/null
++++ b/services/provider-delivery/src/dzen-request-binding.ts
+@@ -0,0 +1,7 @@
++/** Compare only recognized native publisher binding; never return or retain the body. */
++export function dzenPublisherBinding(body:string|null,accountId:string):'matched'|'mismatched'|'not_present'|'unreadable'{
++    if(body===null)return'not_present';if(body.length>65536)return'unreadable';
++    let value:unknown;try{value=JSON.parse(body);}catch{return'unreadable';}
++    if(!value||typeof value!=='object'||Array.isArray(value))return'unreadable';
++    if(!('publisherId' in value))return'not_present';return value.publisherId===accountId?'matched':'mismatched';
++}
 diff --git a/services/provider-delivery/src/dzen-verification-route.ts b/services/provider-delivery/src/dzen-verification-route.ts
 new file mode 100644
 index 00000000..ab2861cd
@@ -646,10 +834,11 @@ index 00000000..ab2861cd
 +}
 diff --git a/services/provider-delivery/src/dzen-write-fence.ts b/services/provider-delivery/src/dzen-write-fence.ts
 new file mode 100644
-index 00000000..d3fca0f2
+index 00000000..ffe0cbbe
 --- /dev/null
 +++ b/services/provider-delivery/src/dzen-write-fence.ts
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,33 @@
++import {dzenPublisherBinding} from './dzen-request-binding';
 +/** Native UI request fence; no write is admitted before the durable hook and at most one final POST can leave this attempt. */
 +export class DzenWriteFence {
 +    private phase:'readonly'|'editing'|'submitting'|'observing'='readonly';
@@ -664,7 +853,7 @@ index 00000000..d3fca0f2
 +    observe():void {this.phase='observing';}
 +    get submitCount():number{return this.submits;}
 +    get deniedMutation():boolean{return this.violation;}
-+    allows(method:string,value:string,currentEditorId:string|null):boolean {
++    allows(method:string,value:string,currentEditorId:string|null,body:string|null=null):boolean {
 +        let u:URL;try{u=new URL(value);}catch{return false;}
 +        if(u.protocol!=='https:'||u.username||u.password||u.port)return false;
 +        if(['GET','HEAD','OPTIONS'].includes(method))return['dzen.ru','dzeninfra.ru','yastatic.net','yandex.net','yandex.ru','ya.ru'].some(h=>u.hostname===h||u.hostname.endsWith('.'+h))
@@ -673,19 +862,52 @@ index 00000000..d3fca0f2
 +        const root=`/editor-api/v2/publisher/${this.accountId}/publication`;
 +        const editing=this.phase==='editing'||this.phase==='submitting';
 +        if(u.pathname===root&&method==='POST'&&this.phase==='editing'&&this.creates===0){this.creates++;return true;}
++        if(u.pathname==='/editor-api/v2/add-publication'&&method==='POST'&&this.phase==='editing'&&this.creates===0&&dzenPublisherBinding(body,this.accountId)==='matched'){this.creates++;return true;}
 +        const object=this.objectId??currentEditorId;
 +        if(editing&&object&&u.pathname===`${root}/${object}`)return true;
 +        if(this.phase==='editing'&&object&&u.pathname==='/editor-api/v2/add-image'&&method==='POST'&&this.uploads===0){this.uploads++;return true;}
 +        if(this.phase==='submitting'&&this.objectId&&u.pathname===`${root}/${this.objectId}/publish`&&method==='POST'&&this.submits===0){this.submits++;this.phase='observing';return true;}
-+        if(this.submits===0&&u.pathname.startsWith('/editor-api/')&&/\/publication(?:\/|$)|\/add-image$/.test(u.pathname))this.violation=true;
++        if(this.submits===0&&u.pathname.startsWith('/editor-api/')&&/\/publication(?:\/|$)|\/add-image$|\/add-publication$/.test(u.pathname))this.violation=true;
 +        return false;
 +    }
 +}
 diff --git a/services/provider-delivery/src/journal.ts b/services/provider-delivery/src/journal.ts
-index e7181316..33effab4 100644
+index e7181316..26bfe9a4 100644
 --- a/services/provider-delivery/src/journal.ts
 +++ b/services/provider-delivery/src/journal.ts
-@@ -206,7 +206,7 @@ export class DeliveryJournal<R extends ReceiptDocument = DeliveryReceipt> {
+@@ -8,9 +8,9 @@ import {assertScope, bindingSchema, DeliveryBinding,
+ 
+ const stateSchema = z.enum(['prepared', 'mutation_intent', 'submit_intent', 'uncertain', 'receipt', 'acknowledged']);
+ const recordSchema = z.object({binding: bindingSchema, state: stateSchema,
+-    receipt: z.record(z.string(), z.unknown()).nullable(), submitObservation: submitObservationSchema.optional()}).strict();
++    receipt: z.record(z.string(), z.unknown()).nullable(), submitObservation: submitObservationSchema.optional(),draftObservation:submitObservationSchema.optional()}).strict();
+ export interface JournalRecord<R extends ReceiptDocument = DeliveryReceipt> {
+-    binding: DeliveryBinding; state: z.infer<typeof stateSchema>; receipt: R | null; submitObservation?: SubmitObservation;
++    binding: DeliveryBinding; state: z.infer<typeof stateSchema>; receipt: R | null; submitObservation?: SubmitObservation;draftObservation?:SubmitObservation;
+ }
+ function codecId(codec: ReceiptCodec<ReceiptDocument>): string {
+     if (!/^[a-zA-Z0-9._-]{1,160}$/.test(codec.id)) throw Error('RPD_CODEC');
+@@ -131,9 +131,19 @@ export class DeliveryJournal<R extends ReceiptDocument = DeliveryReceipt> {
+         if ((action === 'mutation_intent' && record.state !== 'prepared')
+             || (action === 'submit_intent' && record.state !== 'mutation_intent')) throw Error('RPD_RECOVERY');
+         const observed = action === 'submit_intent' ? checkedObservation(observation, record.binding) : undefined;
++        if(record.draftObservation&&action==='submit_intent'&&(!observed||observed.objectId!==record.draftObservation.objectId||observed.accountId!==record.draftObservation.accountId||(record.draftObservation.editorUrl&&observed.editorUrl!==record.draftObservation.editorUrl)))throw Error('RPD_BINDING_CONFLICT');
+         this.write({...record, state: action, ...(observed ? {submitObservation: observed} : {})});
+     }
+ 
++    /** Retain the original Dzen object before content filling; never grants Submit or replaces its identity. */
++    retainDraft(input:DeliveryBinding,value:unknown):void {
++        if(this.quarantined())throw Error('RPD_QUARANTINED');
++        const record=this.required(input);if(input.provider!=='dzen'||record.state!=='mutation_intent')throw Error('RPD_RECOVERY');
++        const observed=checkedObservation(value,record.binding);if(!observed)throw Error('RPD_RECOVERY');
++        if(record.draftObservation){if(JSON.stringify(record.draftObservation)!==JSON.stringify(observed))throw Error('RPD_BINDING_CONFLICT');return;}
++        this.write({...record,draftObservation:observed});
++    }
++
+     /** Retain the full receipt through the trusted provider codec bound to original identity. */
+     saveReceipt(input: DeliveryBinding, raw: unknown): void {
+         const record = this.required(input), receipt = this.checked(raw, record.binding);
+@@ -206,7 +216,7 @@ export class DeliveryJournal<R extends ReceiptDocument = DeliveryReceipt> {
      /** Original submitted record only; inspection never reclaims, archives or resets custody. */
      submittedForVerification(input:DeliveryBinding,traceId:string):JournalRecord<R> {
          this.ensureOpen();
@@ -694,6 +916,40 @@ index e7181316..33effab4 100644
          const record=this.required(input);
          if(!['submit_intent','uncertain','receipt','acknowledged'].includes(record.state))throw Error('RPD_RECOVERY');
          const trace=this.readTrace(input.taskId,traceId);
+@@ -265,6 +275,10 @@ export class DeliveryJournal<R extends ReceiptDocument = DeliveryReceipt> {
+             checkedObservation(record.submitObservation, record.binding);
+             if (record.receipt && record.receipt.objectId !== record.submitObservation.objectId) throw Error('RPD_STORAGE');
+         }
++        if(record.draftObservation){
++            if(record.binding.provider!=='dzen'||record.state==='prepared')throw Error('RPD_STORAGE');checkedObservation(record.draftObservation,record.binding);
++            if(record.submitObservation&&(record.submitObservation.objectId!==record.draftObservation.objectId||record.submitObservation.accountId!==record.draftObservation.accountId||(record.draftObservation.editorUrl&&record.submitObservation.editorUrl!==record.draftObservation.editorUrl)))throw Error('RPD_STORAGE');
++        }
+         return {...record, receipt: record.receipt ? this.checked(record.receipt, record.binding) : null};
+     }
+     private write(record: JournalRecord<R>): void {
+diff --git a/services/provider-delivery/src/runner.ts b/services/provider-delivery/src/runner.ts
+index 00d52eae..0441baff 100644
+--- a/services/provider-delivery/src/runner.ts
++++ b/services/provider-delivery/src/runner.ts
+@@ -12,7 +12,7 @@ export interface DeliveryControl<R extends ReceiptDocument = DeliveryReceipt> {
+ }
+ /** Provider-owned implementation must honor cancellation and terminate its process in stop(). */
+ export interface DeliveryAdapter {
+-    publish(packet: DeliveryPackage, hooks: {beforeMutation(): Promise<void>; beforeSubmit(observation?: SubmitObservation): Promise<void>;phase?(phase:DeliveryPhase):void},
++    publish(packet: DeliveryPackage, hooks: {beforeMutation(): Promise<void>; beforeSubmit(observation?: SubmitObservation): Promise<void>;observeDraft?(observation:SubmitObservation):Promise<void>;phase?(phase:DeliveryPhase):void},
+         signal: AbortSignal): Promise<unknown>;
+     stop(): Promise<void>;
+ }
+@@ -108,6 +108,9 @@ export class DeliveryRunner<R extends ReceiptDocument = DeliveryReceipt> {
+                         journal.intent(binding, 'mutation_intent');trace?.intent('mutation_intent');
+                         await call(() => control.start(binding, controller.signal), 10000); started = true;
+                     },
++                    observeDraft:async(value:SubmitObservation):Promise<void>=>{
++                        if(!started||controller.signal.aborted||remaining()<=0)throw Error('RPD_CANCELLED');journal.retainDraft(binding,value);
++                    },
+                     beforeSubmit: async (value?: SubmitObservation): Promise<void> => {
+                         if (!started || controller.signal.aborted || remaining() <= 0) throw Error('RPD_CANCELLED');
+                         const observation = checkedObservation(value, binding);
 diff --git a/services/provider-delivery/src/runtime.ts b/services/provider-delivery/src/runtime.ts
 index 6a8d52a8..51769edd 100644
 --- a/services/provider-delivery/src/runtime.ts
@@ -749,6 +1005,21 @@ index 00000000..64bf3d79
 +for(const [method,url] of [['POST','https://dzen.ru/editor-api/v2/publisher/fixture-account/publication'],['GET','https://dzen.ru/editor-api/mark-read'],['GET','https://foreign.invalid/']]){let aborted=false;await guard({request:()=>({url:()=>url,method:()=>method}),abort(){aborted=true;},continue(){throw Error('forbidden request escaped');}});assert.equal(aborted,true);}
 +console.log(JSON.stringify({fixture:'synthetic native editor menu only',browser:browser.version(),popupChoicesInspected:1,offlineControlClicks:1,externalCreateRequests:0,submitClicks:0,blockedRequests:requests,guards:3}));
 +}finally{await browser.close();}})().catch(error=>{console.error(error);process.exitCode=1;});
+diff --git a/tests/tdpd/dzen-editor-open.test.cjs b/tests/tdpd/dzen-editor-open.test.cjs
+new file mode 100644
+index 00000000..eb15aff1
+--- /dev/null
++++ b/tests/tdpd/dzen-editor-open.test.cjs
+@@ -0,0 +1,9 @@
++const test=require('node:test'),assert=require('node:assert/strict'),{EventEmitter}=require('node:events');
++const {openDzenEditor}=require((process.env.RPD_DIST||'/opt/planner/rpd-dist')+'/dzen-editor-open.js');
++const account='fixture-account',studio='https://dzen.ru/profile/editor/id/'+account+'/publications';
++function page(url){return{value:url,url(){return this.value;},isClosed(){return false;}};}
++function context(pages){return Object.assign(new EventEmitter(),{pages:()=>pages});}
++function response(status){return{status:()=>status,request:()=>({method:()=> 'POST',url:()=> 'https://dzen.ru/editor-api/v2/add-publication',postData:()=>JSON.stringify({publisherId:account})})};}
++test('DZEN-E01 current native same-page editor follows its acknowledged creation',async()=>{const p=page(studio),ctx=context([p]);const entered=await openDzenEditor(ctx,p,account,async()=>{p.value='https://dzen.ru/profile/editor/id/'+account+'/fixture-object/edit';ctx.emit('response',response(200));},new AbortController().signal,()=>false);assert.equal(entered.objectId,'fixture-object');assert.equal(entered.page,p);assert.equal(ctx.listenerCount('response'),0);});
++test('DZEN-E02 a new scoped popup can be followed but an older editor tab is never adopted',async()=>{const p=page(studio),old=page('https://dzen.ru/profile/editor/id/'+account+'/older-object/edit'),pages=[p,old],ctx=context(pages);const fresh=page('https://dzen.ru/profile/editor/id/'+account+'/new-object/edit');const entered=await openDzenEditor(ctx,p,account,async()=>{pages.push(fresh);ctx.emit('response',response(200));},new AbortController().signal,()=>false);assert.equal(entered.page,fresh);assert.equal(entered.objectId,'new-object');});
++test('DZEN-E03 native creation denial is explicit before fill and does not become a navigation timeout',async()=>{const p=page(studio),ctx=context([p]);await assert.rejects(openDzenEditor(ctx,p,account,async()=>{ctx.emit('response',response(403));},new AbortController().signal,()=>false),/RPD_DZEN_CREATE_FORBIDDEN/);assert.equal(ctx.listenerCount('response'),0);});
 diff --git a/tests/tdpd/dzen-lazy-control-fixture.cjs b/tests/tdpd/dzen-lazy-control-fixture.cjs
 new file mode 100644
 index 00000000..2669e5d3
@@ -902,10 +1173,10 @@ index 00000000..13c8accf
 +test('DZEN-R04 early failure exposes bounded native diagnostics without a send, object adoption or journal rewrite',async t=>{const f=await fixture(t,true),before=f.journal.read(binding);for(const change of [{traceId:'b'.repeat(32)},{binding:{...binding,revision:99}},{payload:{...payload,text:'changed'}}])assert.equal((await f.app.inject({...f.request,payload:{...f.request.payload,...change}})).statusCode,409);assert.equal(f.state.inspections,0);const r=await f.app.inject(f.request);assert.equal(r.statusCode,409);assert.equal(r.json().code,'RPD_DZEN_EDITOR_OBJECT_NOT_RECORDED');assert.equal(r.json().editorInspection.articleTarget,'blank');assert.equal(r.json().editorInspection.creationProbe,'offline');assert.equal(f.state.inspections,1);assert.equal(f.state.reads,0);assert.equal(r.json().receipt,undefined);assert.deepEqual(f.journal.read(binding),before);});
 diff --git a/tests/tdpd/dzen-write-fence.test.cjs b/tests/tdpd/dzen-write-fence.test.cjs
 new file mode 100644
-index 00000000..a1967204
+index 00000000..63332b17
 --- /dev/null
 +++ b/tests/tdpd/dzen-write-fence.test.cjs
-@@ -0,0 +1,21 @@
+@@ -0,0 +1,22 @@
 +const test=require('node:test'),assert=require('node:assert/strict');
 +const {DzenWriteFence}=require((process.env.RPD_DIST||'/opt/planner/rpd-dist')+'/dzen-write-fence.js');
 +const root='https://dzen.ru/editor-api/v2/publisher/fixture-account/publication',object='fixture-object';
@@ -927,6 +1198,17 @@ index 00000000..a1967204
 + const adapter=new DzenBrowserDeliveryAdapter('/tmp/synthetic-unused-profile');
 + await assert.rejects(adapter.publish({operation:'deliver_verified',binding:{accountId:'fixture-account'},payload:{placement:'post',text:'Synthetic'}},{async beforeMutation(){mutations++;},async beforeSubmit(){mutations++;}},new AbortController().signal),/RPD_DZEN_FORMAT_NOT_VERIFIED/);assert.equal(mutations,0);
 +});
++test('DZEN-F05 current native add-publication is admitted once only for the bound publisher after durable admission',()=>{const endpoint='https://dzen.ru/editor-api/v2/add-publication',body=JSON.stringify({publisherId:'fixture-account',type:'article'});const before=new DzenWriteFence('fixture-account');assert.equal(before.allows('POST',endpoint,null,body),false);const f=new DzenWriteFence('fixture-account');f.beginEditing();assert.equal(f.allows('POST',endpoint,null,'{"publisherId":"foreign"}'),false);assert.equal(f.allows('POST',endpoint,null,'not json'),false);assert.equal(f.allows('POST',endpoint,null,body),true);assert.equal(f.allows('POST',endpoint,null,body),false);assert.equal(f.submitCount,0);});
+diff --git a/tests/tdpd/provider-delivery-observation.test.cjs b/tests/tdpd/provider-delivery-observation.test.cjs
+index c2562f5b..4178b322 100644
+--- a/tests/tdpd/provider-delivery-observation.test.cjs
++++ b/tests/tdpd/provider-delivery-observation.test.cjs
+@@ -41,3 +41,5 @@ test('RPD-O04 VK preserves absent pre-submit identity instead of synthesizing an
+     const record=journal.read(vkBinding);assert.equal(record.submitObservation,undefined);
+     assert.equal(record.binding.jobId,null);assert.equal(record.binding.workItemId,null);
+ });
++test('RPD-O04 an original Dzen draft is durable before fill and cannot be replaced by another object at Submit',async t=>{const f=fixture(t,observation);f.runner.options.adapter.publish=async(_p,h)=>{await h.beforeMutation();await h.observeDraft(observation);assert.deepEqual(f.journal.read(binding).draftObservation,observation);throw Error('RPD_UI_TIMEOUT');};assert.equal((await f.runner.run(packet)).state,'verification_required');assert.deepEqual(f.journal.read(binding).draftObservation,observation);assert.equal(f.journal.read(binding).submitObservation,undefined);assert.equal(f.permits,0);});
++test('RPD-O05 a retained original draft cannot change identity at final permission',async t=>{const f=fixture(t,observation);f.runner.options.adapter.publish=async(_p,h)=>{await h.beforeMutation();await h.observeDraft(observation);await h.beforeSubmit({...observation,objectId:'different-object'});return receipt;};assert.equal((await f.runner.run(packet)).state,'verification_required');assert.equal(f.permits,0);assert.equal(f.journal.read(binding).draftObservation.objectId,observation.objectId);assert.equal(f.journal.read(binding).submitObservation,undefined);});
 diff --git a/tests/tdpd/vk-wall-readback.test.cjs b/tests/tdpd/vk-wall-readback.test.cjs
 index 671093af..a8087d08 100644
 --- a/tests/tdpd/vk-wall-readback.test.cjs
