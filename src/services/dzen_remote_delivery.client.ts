@@ -4,6 +4,7 @@ import {requireVerifiedDzenReceipt,type VerifiedDzenReceipt} from './dzen_verifi
 import {RemotePublicationError,boundedRemoteJson,traceEventSchema} from './publication_trace';
 import {z} from 'zod';
 import {deliveryCode} from './publication_trace_contract';
+import {dzenEditorInspectionSchema,DzenEditorInspectionError} from './dzen_editor_diagnostic';
 
 export interface DzenRemoteDeliveryConfig {
     endpoint: string;
@@ -229,6 +230,10 @@ export async function deliverDzenViaRemoteAdapter(
         throw new RemotePublicationError(`[DZEN_REMOTE_DELIVERY_UNAUTHORIZED] Remote Dzen adapter rejected credentials (HTTP ${response.status}); inspect the registered connection.`,traceId,diagnostic);
     }
     if (response.status === 409) {
+        if(options?.verifyExisting&&body.code==='RPD_DZEN_EDITOR_OBJECT_NOT_RECORDED'&&body.traceId===traceId&&JSON.stringify(body.binding)===JSON.stringify(packet.binding)){
+            const inspection=dzenEditorInspectionSchema.safeParse(body.editorInspection);
+            if(inspection.success&&(!inspection.data.articleHrefPath||inspection.data.articleHrefPath.startsWith(`/profile/editor/id/${config.accountId}/`)))throw new DzenEditorInspectionError(traceId,inspection.data);
+        }
         const parsedCode=deliveryCode.safeParse(body.code);const code=parsedCode.success?parsedCode.data:'RPD_BLOCKED';
         throw new RemotePublicationError(`[DZEN_REMOTE_DELIVERY_BLOCKED] Remote Dzen adapter blocked delivery (${code}); reconcile the original attempt.`,traceId,diagnostic);
     }

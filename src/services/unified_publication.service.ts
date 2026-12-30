@@ -54,7 +54,7 @@ export interface UnifiedDispatchOutcome {
     remediation?: string;
     retryAllowed?: boolean;
     receipt_verified?:boolean;
-    operatorDiagnostic?:{code:string;summary:string;actions:string[];retryAllowed:false;reconciliationOnly:true;guardFailures?:ReadonlyArray<{code:string;summary:string}>};
+    operatorDiagnostic?:{code:string;summary:string;actions:string[];retryAllowed:false;reconciliationOnly:true;guardFailures?:ReadonlyArray<{code:string;summary:string}>;editorInspection?:import('./dzen_editor_diagnostic').DzenEditorInspection};
 }
 
 export interface UnifiedPublicationDeps {

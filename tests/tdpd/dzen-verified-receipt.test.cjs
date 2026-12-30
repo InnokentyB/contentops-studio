@@ -34,3 +34,7 @@ test('DZEN-V05 reconciliation uses only the verification route with the original
  const response=await verifiedTransport()('',{body:JSON.stringify(p)});const body=await response.json();body.state='VERIFIED';body.protocol='planner-dzen-publication-verification/1';body.binding=p.binding;body.traceId=p.traceId;return new Response(JSON.stringify(body),{status:200});};
  assert.equal((await deliverDzenViaRemoteAdapter({...input,jobId},{env,fetchImpl,verifyExisting:true})).publishedLink,'https://dzen.ru/a/fixture-object');assert.equal(calls,1);
 });
+test('DZEN-V06 early editor diagnostic stays bound to original verify request and never becomes a receipt',async()=>{
+ let calls=0;const fetchImpl=async(url,init)=>{calls++;assert.ok(url.endsWith('/verify-publication'));const p=JSON.parse(init.body);return new Response(JSON.stringify({code:'RPD_DZEN_EDITOR_OBJECT_NOT_RECORDED',binding:p.binding,traceId:p.traceId,editorInspection:{protocol:'dzen-editor-inspection/1',accountMatched:true,articleChoices:1,articleTarget:'blank',articleHrefPath:null,blockedWrites:0}}),{status:409});};
+ await assert.rejects(deliverDzenViaRemoteAdapter(input,{env,fetchImpl,verifyExisting:true}),e=>{assert.equal(e.inspection.articleTarget,'blank');assert.match(e.message,/DZEN_EDITOR_OBJECT_NOT_RECORDED/);return true;});assert.equal(calls,1);
+});
