@@ -335,17 +335,27 @@ index cbcd44c3..70bdb0c6 100644
  }
 diff --git a/services/provider-delivery/src/dzen-editor-inspection.ts b/services/provider-delivery/src/dzen-editor-inspection.ts
 new file mode 100644
-index 00000000..9da0cdc0
+index 00000000..1eec6f3c
 --- /dev/null
 +++ b/services/provider-delivery/src/dzen-editor-inspection.ts
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,76 @@
 +import type {BrowserContext,Page,Request} from 'playwright';
 +import {z} from 'zod';
++const pathWords=new Set(['editor-api','v1','v2','v3','v4','profile','editor','id','publisher','publishers','publication','publications','article','articles','post','posts','create','new','edit','draft','drafts','publish','save','add-image','status',':account',':object',':other']);
++const methodSchema=z.enum(['GET','HEAD','POST','PUT','PATCH','DELETE','OPTIONS','OTHER']);
++const requestSchema=z.object({method:methodSchema,pathTemplate:z.string().max(256).refine(p=>p.startsWith('/')&&p.slice(1).split('/').every(s=>pathWords.has(s))).nullable(),target:z.enum(['same_page','popup','unattributed'])}).strict();
++/** Only fixed protocol words survive; no query/header/body or raw opaque path segment is returned. */
++export function redactedDzenRequestPath(value:string,accountId:string):string|null {
++    const u=new URL(value);if(u.origin!=='https://dzen.ru'||!/^\/(?:editor-api\/|profile\/editor\/id\/)/.test(u.pathname))return null;
++    const parts=u.pathname.split('/').filter(Boolean);if(parts.length>16)return null;
++    return '/'+parts.map(s=>s===accountId?':account':/^[a-f0-9]{24}$/i.test(s)?':object':pathWords.has(s)?s:':other').join('/');
++}
 +export const dzenEditorInspectionSchema=z.object({protocol:z.literal('dzen-editor-inspection/1'),accountMatched:z.literal(true),
 +    articleChoices:z.number().int().min(0).max(8),articleTarget:z.enum(['blank','same','unspecified','ambiguous']),
 +    articleHrefPath:z.string().regex(/^\/profile\/editor\/id\/[\w-]+\/[\w/-]*$/).max(512).nullable(),blockedWrites:z.number().int().min(0).max(1000),
 +    creationProbe:z.literal('offline').optional(),popupCount:z.number().int().min(0).max(8).optional(),
-+    creationRequestKinds:z.array(z.enum(['editor_navigation','legacy_create','other_editor_api','other_native','external'])).max(8).optional()}).strict();
++    creationRequestKinds:z.array(z.enum(['editor_navigation','legacy_create','other_editor_api','other_native','external'])).max(8).optional(),
++    creationRequests:z.array(requestSchema).max(8).optional(),probeTruncated:z.boolean().optional()}).strict();
 +/** Inspect native local navigation with all browser network frozen before selecting creation. No external create/fill/Submit. */
 +export async function inspectDzenEditor(context:BrowserContext,page:Page,accountId:string,signal:AbortSignal){
 +    if(!/^[\w-]{1,200}$/.test(accountId)||signal.aborted)throw Error('RPD_CANCELLED');
@@ -379,13 +389,18 @@ index 00000000..9da0cdc0
 +        return{articleChoices:Math.min(8,choices.length),articleTarget:target,articleHrefPath:href};
 +    },accountId);
 +    if(signal.aborted)throw Error('RPD_CANCELLED');
-+    let popupCount=0;const kinds=new Set<'editor_navigation'|'legacy_create'|'other_editor_api'|'other_native'|'external'>();
++    let popupCount=0,probeTruncated=false;const requests=new Map<string,z.infer<typeof requestSchema>>();
++    const kinds=new Set<'editor_navigation'|'legacy_create'|'other_editor_api'|'other_native'|'external'>();
 +    const newPage=():void=>{popupCount=Math.min(8,popupCount+1);};
 +    const requested=(request:Request):void=>{
 +        const u=new URL(request.url());
 +        const kind=u.origin!=='https://dzen.ru'?'external':u.pathname.startsWith(`/profile/editor/id/${accountId}/`)?'editor_navigation'
 +            :u.pathname===`/editor-api/v2/publisher/${accountId}/publication`?'legacy_create':u.pathname.startsWith('/editor-api/')?'other_editor_api':'other_native';
 +        kinds.add(kind);
++        const method=methodSchema.safeParse(request.method());let target:'same_page'|'popup'|'unattributed'='unattributed';
++        try{target=request.frame().page()===page?'same_page':'popup';}catch{target='unattributed';}
++        const record={method:method.success?method.data:'OTHER' as const,pathTemplate:redactedDzenRequestPath(request.url(),accountId),target};
++        const key=JSON.stringify(record);if(!requests.has(key)){if(requests.size<8)requests.set(key,record);else probeTruncated=true;}
 +    };
 +    // Both protocol-level offline mode and routing are installed before local click; existing sockets are blocked from startup.
 +    await context.setOffline(true);await context.route('**/*',route=>route.abort());
@@ -398,7 +413,7 @@ index 00000000..9da0cdc0
 +    }finally{context.off('page',newPage);context.off('request',requested);}
 +    if(signal.aborted)throw Error('RPD_CANCELLED');
 +    const articleTarget=popupCount>1?'ambiguous':popupCount===1?'blank':kinds.has('editor_navigation')?'same':seen.articleTarget;
-+    return dzenEditorInspectionSchema.parse({protocol:'dzen-editor-inspection/1',accountMatched:true,...seen,articleTarget,blockedWrites,creationProbe:'offline',popupCount,creationRequestKinds:[...kinds]});
++    return dzenEditorInspectionSchema.parse({protocol:'dzen-editor-inspection/1',accountMatched:true,...seen,articleTarget,blockedWrites,creationProbe:'offline',popupCount,creationRequestKinds:[...kinds],creationRequests:[...requests.values()],probeTruncated});
 +}
 diff --git a/services/provider-delivery/src/dzen-native-reader.ts b/services/provider-delivery/src/dzen-native-reader.ts
 new file mode 100644
@@ -542,10 +557,10 @@ index 00000000..d94e468e
 +}
 diff --git a/services/provider-delivery/src/dzen-verification-route.ts b/services/provider-delivery/src/dzen-verification-route.ts
 new file mode 100644
-index 00000000..28f334d3
+index 00000000..ab2861cd
 --- /dev/null
 +++ b/services/provider-delivery/src/dzen-verification-route.ts
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,65 @@
 +import {createHash} from 'node:crypto';
 +import type {FastifyInstance} from 'fastify';
 +import {z} from 'zod';
@@ -585,9 +600,7 @@ index 00000000..28f334d3
 +                    finally{clearTimeout(timer);controller.abort();try{await options.stop();}catch{options.journal.quarantine();throw Error('RPD_CLEANUP_FAILED');}}
 +                });
 +                if(JSON.stringify(options.journal.read(binding))!==JSON.stringify(retained))throw Error('RPD_BINDING_CONFLICT');
-+                const {protocol,accountMatched,articleChoices,articleTarget,articleHrefPath,blockedWrites}=editorInspection;
-+                return reply.code(409).send({code:'RPD_DZEN_EDITOR_OBJECT_NOT_RECORDED',traceId,binding,retryAllowed:false,nativeReadOnly:true,
-+                    editorInspection:{protocol,accountMatched,articleChoices,articleTarget,articleHrefPath,blockedWrites}});
++                return reply.code(409).send({code:'RPD_DZEN_EDITOR_OBJECT_NOT_RECORDED',traceId,binding,retryAllowed:false,nativeReadOnly:true,editorInspection});
 +            }
 +            const record=options.journal.submittedForVerification(binding,traceId);const original=record.submitObservation;
 +            if(!original||Boolean(payload.imageUrl)!==Boolean(payload.imageSha256))throw Error('RPD_RECOVERY');
@@ -739,10 +752,10 @@ index 00000000..a0bbda44
 +})().catch(error=>{console.error(error);process.exitCode=1;});
 diff --git a/tests/tdpd/dzen-native-verification.test.cjs b/tests/tdpd/dzen-native-verification.test.cjs
 new file mode 100644
-index 00000000..0453bddb
+index 00000000..6963fce3
 --- /dev/null
 +++ b/tests/tdpd/dzen-native-verification.test.cjs
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,50 @@
 +const test=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');
 +const base=process.env.RPD_DIST||'/opt/planner/rpd-dist';
 +const api=fs.existsSync(base+'/dzen-native-verification.js')?require(base+'/dzen-native-verification.js'):{};
@@ -791,6 +804,8 @@ index 00000000..0453bddb
 + const raw={attemptId:81,generation:1,packageDigest:binding.packageDigest,objectId,publicUrl:'https://dzen.ru/a/'+objectId,publishedAt:'2026-10-18T12:00:00.000Z'};
 + assert.deepEqual(dzenReceiptCodec.decode(raw,binding),raw);assert.equal(dzenReceiptCodec.decode(raw,binding).verification,undefined);
 +});
++
++test('DZEN request templates retain protocol shape but never query, body or opaque identities',()=>{const {redactedDzenRequestPath}=require(base+'/dzen-editor-inspection.js');const value=redactedDzenRequestPath('https://dzen.ru/editor-api/v3/publisher/fixture-account/publications/secret-private-segment?access_token=secret-value','fixture-account');assert.equal(value,'/editor-api/v3/publisher/:account/publications/:other');assert.equal(value.includes('secret'),false);assert.equal(redactedDzenRequestPath('https://foreign.invalid/secret','fixture-account'),null);});
 diff --git a/tests/tdpd/dzen-rollback-compatibility.test.cjs b/tests/tdpd/dzen-rollback-compatibility.test.cjs
 new file mode 100644
 index 00000000..52913b13
@@ -821,7 +836,7 @@ index 00000000..52913b13
 +});
 diff --git a/tests/tdpd/dzen-verification-route.test.cjs b/tests/tdpd/dzen-verification-route.test.cjs
 new file mode 100644
-index 00000000..b655e3ec
+index 00000000..13c8accf
 --- /dev/null
 +++ b/tests/tdpd/dzen-verification-route.test.cjs
 @@ -0,0 +1,24 @@
@@ -848,7 +863,7 @@ index 00000000..b655e3ec
 +});
 +test('DZEN-R03 cleanup failure quarantines the retained journal and exposes no secret',async t=>{const f=await fixture(t);f.state.cleanupFail=true;const r=await f.app.inject(f.request);assert.equal(r.statusCode,409);assert.equal(f.journal.quarantined(),true);assert.equal(r.json().code,'RPD_CLEANUP_FAILED');assert.equal(r.body.includes('SECRET'),false);assert.equal(r.json().receipt,undefined);});
 +
-+test('DZEN-R04 early failure exposes bounded native diagnostics without a send, object adoption or journal rewrite',async t=>{const f=await fixture(t,true),before=f.journal.read(binding);for(const change of [{traceId:'b'.repeat(32)},{binding:{...binding,revision:99}},{payload:{...payload,text:'changed'}}])assert.equal((await f.app.inject({...f.request,payload:{...f.request.payload,...change}})).statusCode,409);assert.equal(f.state.inspections,0);const r=await f.app.inject(f.request);assert.equal(r.statusCode,409);assert.equal(r.json().code,'RPD_DZEN_EDITOR_OBJECT_NOT_RECORDED');assert.equal(r.json().editorInspection.articleTarget,'blank');assert.equal(r.json().editorInspection.creationProbe,undefined);assert.equal(f.state.inspections,1);assert.equal(f.state.reads,0);assert.equal(r.json().receipt,undefined);assert.deepEqual(f.journal.read(binding),before);});
++test('DZEN-R04 early failure exposes bounded native diagnostics without a send, object adoption or journal rewrite',async t=>{const f=await fixture(t,true),before=f.journal.read(binding);for(const change of [{traceId:'b'.repeat(32)},{binding:{...binding,revision:99}},{payload:{...payload,text:'changed'}}])assert.equal((await f.app.inject({...f.request,payload:{...f.request.payload,...change}})).statusCode,409);assert.equal(f.state.inspections,0);const r=await f.app.inject(f.request);assert.equal(r.statusCode,409);assert.equal(r.json().code,'RPD_DZEN_EDITOR_OBJECT_NOT_RECORDED');assert.equal(r.json().editorInspection.articleTarget,'blank');assert.equal(r.json().editorInspection.creationProbe,'offline');assert.equal(f.state.inspections,1);assert.equal(f.state.reads,0);assert.equal(r.json().receipt,undefined);assert.deepEqual(f.journal.read(binding),before);});
 diff --git a/tests/tdpd/dzen-write-fence.test.cjs b/tests/tdpd/dzen-write-fence.test.cjs
 new file mode 100644
 index 00000000..a1967204
