@@ -13,7 +13,7 @@ type ObjectIdentity = { provider: 'vk' | 'dzen'; objectId: string; aliases: stri
 
 export function ownerManualObjectAliases(provider: 'vk' | 'dzen', objectId: string): string[] {
     return provider === 'vk'
-        ? [`https://vk.com/wall${objectId}`, `https://vk.ru/wall${objectId}`, `http://vk.com/wall${objectId}`, `http://vk.ru/wall${objectId}`]
+        ? [`https://vk.com/${objectId.startsWith('clip')?'':'wall'}${objectId}`, `https://vk.ru/${objectId.startsWith('clip')?'':'wall'}${objectId}`, `http://vk.com/${objectId.startsWith('clip')?'':'wall'}${objectId}`, `http://vk.ru/${objectId.startsWith('clip')?'':'wall'}${objectId}`]
         : [`https://dzen.ru/a/${objectId}`, `http://dzen.ru/a/${objectId}`];
 }
 
@@ -27,14 +27,14 @@ function publicIdentity(scope: ObjectScope): ObjectIdentity | null {
         catch { return null; }
         if (!['https:', 'http:'].includes(url.protocol)) return null;
         const match = provider === 'vk'
-            ? (['vk.com', 'vk.ru'].includes(url.hostname) ? /^\/wall(-?[1-9]\d*_[1-9]\d*)$/.exec(url.pathname) : null)
+            ? (['vk.com', 'vk.ru'].includes(url.hostname) ? /^\/(?:wall(-?[1-9]\d*_[1-9]\d*)|(clip-[1-9]\d*_[1-9]\d*))$/.exec(url.pathname) : null)
             : (url.hostname === 'dzen.ru' ? /^\/a\/([A-Za-z0-9_-]+)$/.exec(url.pathname) : null);
         if (!match) return null;
-        objectId = match[1];
+        objectId = match[2] || match[1];
     }
     if (!objectId && scope.providerObjectId) {
         const candidate = provider === 'vk' ? scope.providerObjectId.replace(/^wall/, '') : scope.providerObjectId;
-        if ((provider === 'vk' ? /^-?[1-9]\d*_[1-9]\d*$/ : /^[A-Za-z0-9_-]+$/).test(candidate)) objectId = candidate;
+        if ((provider === 'vk' ? /^(?:clip)?-?[1-9]\d*_[1-9]\d*$/ : /^[A-Za-z0-9_-]+$/).test(candidate)) objectId = candidate;
     }
     if (!objectId) return null;
     return { provider, objectId, aliases: ownerManualObjectAliases(provider, objectId) };
