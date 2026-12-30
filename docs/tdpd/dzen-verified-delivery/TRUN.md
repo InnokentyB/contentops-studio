@@ -13,3 +13,13 @@ Owner approved LOCK/QAR/ARCH/RISK and the single live test. These results are en
 TRUN retains initial failed builds/fixtures and subsequent fixes in the operator workspace; failures were not skipped or relabelled. Native DOM verification and production outcome are recorded separately after execution. No live publication was used to generate these synthetic results.
 
 Do not merge while the retired Railway GitHub source remains attached: a main push could trigger its deployment. A checked branch image may be rolled out to the authorized Google/Timeweb targets after green CI without waking Railway.
+
+## Early-editor diagnostic slice
+
+Owner approved the additional LOCK/QAR/ARCH/RISK boundary in EARLY-EDITOR-RECOVERY.md. Red original-object-missing scenario on the previous compiled adapter returned only RPD_RECOVERY; the new bound native diagnostic is tested without journal changes, Submit or a fact. Updated provider suite:118passed, zero skipped. Updated Planner receipt/lifecycle suite:16passed. Strict backend/frontend/connector build and both independent quality gates pass.
+
+Offline native menu fixture in Chromium156: one popup target inspected, zero network/Create/Submit calls, three forbidden request probes denied. The synthetic loopback Service Worker fixture fails on the previous runtime (one worker request), and passes with the new Dzen adapter (zero worker requests/writes/active workers). Source is ops/dzen-verified-tests/service-worker-fixture.cjs; run only in the reviewed isolated browser-fixture container with no production profile/config/journal and no external network. The existing browser sandbox remains enabled. This is native-engine behavior testing, not source-text matching.
+
+Release code2be5977ab670dc2b6ad6eb97c456f1beb2c6d431 passes all GitHub workflows:52644396274 (quality/shared contracts),52644396433 (reliability),52644396380 (LinkedIn). The original live attempt remains unchanged and is inspected without another Publish. Production diagnostic outcome is recorded separately; this engineering result does not mean that the article is published or owner UAT is complete.
+
+The first production menu-only read confirms the configured account and exactly one article choice, but no href/target attribute. It does not prove a popup. The next diagnostic performs a purely local control probe only after context offline mode, abort-all routing, blocked WebSockets and blocked Service Workers. The synthetic Chromium test observes one popup and one aborted navigation, with zero external Create/Submit requests. The public response retains the existing target/path/count schema, so current Google Planner/MCP code needs no further deployment for this diagnostic. Popup/target is reported only when actually observed.
