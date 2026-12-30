@@ -85,7 +85,7 @@ index 717cdbca..3a878758 100644
  export function safeDeliveryCode(error: unknown): z.infer<typeof deliveryCode> {
      if (error instanceof Error && error.name === 'TimeoutError') return 'RPD_UI_TIMEOUT';
 diff --git a/services/provider-delivery/src/dzen-browser-adapter.ts b/services/provider-delivery/src/dzen-browser-adapter.ts
-index cbcd44c3..22f0f064 100644
+index cbcd44c3..70bdb0c6 100644
 --- a/services/provider-delivery/src/dzen-browser-adapter.ts
 +++ b/services/provider-delivery/src/dzen-browser-adapter.ts
 @@ -1,20 +1,22 @@
@@ -149,7 +149,15 @@ index cbcd44c3..22f0f064 100644
      const ct = (response.headers.get('content-type') ?? '').toLowerCase();
      const ext = ct.includes('png') ? '.png' : ct.includes('webp') ? '.webp' : '.jpg';
      mkdirSync(tmpDir, {recursive: true, mode: 0o700});
-@@ -154,13 +156,16 @@ export class DzenBrowserDeliveryAdapter implements DeliveryAdapter {
+@@ -132,6 +134,7 @@ export class DzenBrowserDeliveryAdapter implements DeliveryAdapter {
+             headless: true,
+             viewport: {width: 1280, height: 900},
+             chromiumSandbox: true,
++            serviceWorkers: 'block',
+             args: ['--disable-dev-shm-usage', '--disable-gpu', '--disable-extensions', '--password-store=basic'],
+         });
+         return this.context;
+@@ -154,13 +157,16 @@ export class DzenBrowserDeliveryAdapter implements DeliveryAdapter {
  
      async publish(
          packet: DeliveryPackage,
@@ -167,7 +175,7 @@ index cbcd44c3..22f0f064 100644
          const title = typeof packet.payload.title === 'string' ? packet.payload.title.trim() : '';
          const rawBody = typeof packet.payload.body === 'string'
              ? packet.payload.body
-@@ -171,6 +176,8 @@ export class DzenBrowserDeliveryAdapter implements DeliveryAdapter {
+@@ -171,6 +177,8 @@ export class DzenBrowserDeliveryAdapter implements DeliveryAdapter {
          const imageUrl = typeof packet.payload.imageUrl === 'string' && packet.payload.imageUrl.trim()
              ? packet.payload.imageUrl.trim()
              : undefined;
@@ -176,7 +184,7 @@ index cbcd44c3..22f0f064 100644
  
          if (placement === 'article' && (!title || title.length > MAX_TITLE_CHARS)) {
              throw Error('RPD_DZEN_TITLE');
-@@ -182,22 +189,28 @@ export class DzenBrowserDeliveryAdapter implements DeliveryAdapter {
+@@ -182,22 +190,28 @@ export class DzenBrowserDeliveryAdapter implements DeliveryAdapter {
          let tempImagePath: string | undefined;
          try {
              if (imageUrl) {
@@ -207,7 +215,7 @@ index cbcd44c3..22f0f064 100644
              await addBtn.click();
  
              if (placement === 'article') {
-@@ -231,6 +244,7 @@ export class DzenBrowserDeliveryAdapter implements DeliveryAdapter {
+@@ -231,6 +245,7 @@ export class DzenBrowserDeliveryAdapter implements DeliveryAdapter {
              }
  
              const bodyBox = page.locator(SELECTORS.bodyEditor).first();
@@ -215,7 +223,7 @@ index cbcd44c3..22f0f064 100644
              if (await bodyBox.isVisible().catch(() => false)) {
                  await bodyBox.fill(body);
              } else {
-@@ -241,51 +255,83 @@ export class DzenBrowserDeliveryAdapter implements DeliveryAdapter {
+@@ -241,51 +256,83 @@ export class DzenBrowserDeliveryAdapter implements DeliveryAdapter {
              }
  
              if (tempImagePath) {
