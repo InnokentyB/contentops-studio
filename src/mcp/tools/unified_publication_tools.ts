@@ -68,8 +68,8 @@ export function registerUnifiedPublicationTools(
     }, async (args) => wrap(async () => publishPublication(args, principal, await getDeps())));
 
     server.registerTool('ba_reconcile_publication', {
-        description: 'Inspect/reconcile without resend. Dzen uses projectId/taskId only: the registered adapter reads the retained original object and records a real canonical fact only from native proof bound to the accepted package; no Submit or manual URL substitution. Owner confirmedAbsent=true completes registered VK absence reconciliation only after protected recovery. For an original uncertain VK Clip use verifyExisting=true and original traceId; optional confirmedPermalink is only an observation hint. A real fact requires exact retained original identity; otherwise retryAllowed=false. Never combine verification with confirmedAbsent.',
-        annotations: {...INTERNAL_MUTATION_ANNOTATIONS,openWorldHint:true},
+        description: 'Default reconciliation is read-only and never resends. Dzen normally uses projectId/taskId to verify the retained native object. Only explicit Owner continuePreSubmit=true with acceptPossibleBlankDraft=true admits one protected continuation of a proven early no-Submit failure through the registered adapter; original history is preserved and repeated calls cannot create or Submit again. Native proof of the exact accepted package is required for PublicationFact. VK confirmedAbsent=true requires protected absence recovery. For uncertain VK Clips use verifyExisting=true and the original traceId; confirmedPermalink is only an observation hint. Never combine verification with confirmedAbsent or Dzen continuation.',
+        annotations: EXTERNAL_PUBLICATION_ANNOTATIONS,
         inputSchema: reconcilePublicationInput,
     }, async (args) => wrap(async () => reconcilePublication(args, principal, await getDeps())));
 }

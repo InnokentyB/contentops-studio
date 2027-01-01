@@ -105,3 +105,7 @@ The owner-approved independent adapter implementation is described in
 existing task command with stored-only preview, exact release and original-attempt
 reconciliation. Source availability does not supersede this mandatory route or
 clear any denial. Deployment, real readiness and owner UAT remain separate gates.
+
+## Admitted Dzen early-editor continuation
+
+The Owner-approved shared transition in `../tdpd/dzen-verified-delivery/CONTINUATION.md` extends reconciliation only for a complete proven early-editor no-Submit failure. It consumes one explicit Owner authorization of the unchanged accepted package, acknowledges a possible unidentified blank draft, preserves the original uncertain journal/trace and retains a new original object before filling. Ordinary deliver is never replayed; no existing draft is adopted. Repeated or newly uncertain execution remains read-only. It does not apply to VK, historical denials, authentication/rights refusals or any earlier final Submit intent. This changes neither the registered-adapter operating route nor the requirement for actual native proof before PublicationFact.

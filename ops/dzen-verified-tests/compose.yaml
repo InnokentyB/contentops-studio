@@ -42,7 +42,7 @@ services:
     security_opt: ["no-new-privileges:true"]
     volumes:
       - ../..:/workspace:ro
-    command: [sh, -c, "node ops/dzen-verified-tests/compile.cjs && node --test tests/tdpd/dzen-verified-receipt.test.cjs tests/tdpd/dzen-verified-lifecycle.test.cjs"]
+    command: [sh, -c, "node ops/dzen-verified-tests/compile.cjs && node --test tests/tdpd/dzen-verified-receipt.test.cjs tests/tdpd/dzen-verified-lifecycle.test.cjs tests/tdpd/dzen-continuation-contract.test.cjs"]
     logging:
       driver: json-file
       options: {max-size: "5m", max-file: "2"}

@@ -5,14 +5,24 @@ import {dzenSnapshot,requireDzenClaimCurrent,type DzenSendClaim,type DzenTaskSco
 import {persistVerifiedDzenFact} from './dzen_publication_fact';
 import {deliverDzenViaRemoteAdapter,type DzenRemoteDeliveryResult} from './dzen_remote_delivery.client';
 import {DzenGuardError} from './dzen_verification_contract';
-function ports(scope:DzenTaskScope,key:string):DzenLifecyclePorts<DzenSendClaim,DzenRemoteDeliveryResult>{
+import {DzenEditorInspectionError} from './dzen_editor_diagnostic';
+import {authorizeDzenContinuation} from './dzen_continuation_authorization';
+function ports(scope:DzenTaskScope,key:string,continuePreSubmit=false):DzenLifecyclePorts<DzenSendClaim,DzenRemoteDeliveryResult>{
     async function execute(claim:DzenSendClaim,verifyExisting:boolean){
         const snapshot=await dzenSnapshot(prisma,scope,claim.approvalId);requireDzenClaimCurrent(claim,snapshot);
         const isPost=snapshot.task.visual_placement==='post'||snapshot.task.visual_placement==='feed';
         const text=snapshot.task.draft_text??'';const title=isPost?undefined:text.split(/\r?\n/,1)[0]?.replace(/^#+\s*/,'').trim();
-        return deliverDzenViaRemoteAdapter({projectId:scope.projectId,taskId:scope.taskId,channel:{id:claim.channelId,type:snapshot.channel.type,config:snapshot.channelConfig},
-            placement:isPost?'post':'article',title,text,imageUrl:snapshot.asset?.file_url??undefined,imageSha256:claim.mediaSha256??undefined,
-            idempotencyKey:claim.idempotencyKey,attemptId:claim.attemptId,revision:claim.revision,jobId:claim.jobId},{verifyExisting});
+        const params={projectId:scope.projectId,taskId:scope.taskId,channel:{id:claim.channelId,type:snapshot.channel.type,config:snapshot.channelConfig},
+            placement:isPost?'post' as const:'article' as const,title,text,imageUrl:snapshot.asset?.file_url??undefined,imageSha256:claim.mediaSha256??undefined,
+            idempotencyKey:claim.idempotencyKey,attemptId:claim.attemptId,revision:claim.revision,jobId:claim.jobId};
+        if(continuePreSubmit){
+            let originalTraceSha256:string|undefined;
+            try{return await deliverDzenViaRemoteAdapter(params,{verifyExisting:true});}
+            catch(error:unknown){if(!(error instanceof DzenEditorInspectionError)||!error.originalTraceSha256)throw error;originalTraceSha256=error.originalTraceSha256;}
+            const continuation=await authorizeDzenContinuation(claim,originalTraceSha256);
+            return deliverDzenViaRemoteAdapter(params,{verifyExisting:true,continuation});
+        }
+        return deliverDzenViaRemoteAdapter(params,{verifyExisting});
     }
     return{claim:()=>claimDzenSend(scope,key),deliver:claim=>execute(claim,false),verify:claim=>execute(claim,true),complete:persistVerifiedDzenFact,freeze:freezeDzenClaim};
 }
@@ -29,7 +39,7 @@ export async function publishVerifiedDzenTask(scope:DzenTaskScope,idempotencyKey
             retryAllowed:false as const,reconciliationOnly:true as const}};
     }
 }
-export async function reconcileVerifiedDzenTask(scope:DzenTaskScope){
-    const claim=await readDzenClaim(scope);const result=await runVerifiedDzenLifecycle(ports(scope,claim.idempotencyKey),claim);
+export async function reconcileVerifiedDzenTask(scope:DzenTaskScope,continuePreSubmit=false){
+    const claim=await readDzenClaim(scope);const result=await runVerifiedDzenLifecycle(ports(scope,claim.idempotencyKey,continuePreSubmit),claim);
     return{state:result.outcome==='published'?'VERIFIED':'VERIFICATION_REQUIRED',retryAllowed:false,...result};
 }

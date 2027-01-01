@@ -323,7 +323,7 @@ function createDeps(client: Prisma.TransactionClient | typeof prisma): UnifiedPu
             }
             return { resolved: false, previousState: null };
         },
-        reconcileDzenRemote(task,actorId){return reconcileVerifiedDzenTask({projectId:task.project_id,taskId:task.id,actorId});},
+        reconcileDzenRemote(task,actorId,continuePreSubmit){return reconcileVerifiedDzenTask({projectId:task.project_id,taskId:task.id,actorId},continuePreSubmit);},
         async recoverRemoteAbsence(task,actorId) {
             return recoverAbsentVkPublication({projectId:task.project_id,taskId:task.id,actorId},vkAbsenceRecoveryDependencies(prisma));
         },

@@ -47,6 +47,8 @@ export const publishPublicationInput = z.object({
 }).strict();
 
 export const reconcilePublicationInput = z.object({
+    continuePreSubmit: z.boolean().optional(),
+    acceptPossibleBlankDraft: z.boolean().optional(),
     projectId: positiveId,
     taskId: positiveId,
     attemptId: positiveId.optional(),
@@ -56,7 +58,10 @@ export const reconcilePublicationInput = z.object({
     traceId: z.string().regex(/^[a-f0-9]{32}$/).optional(),
 }).strict().refine((v) => !(v.confirmedPermalink && v.confirmedAbsent), 'Provide either confirmedPermalink or confirmedAbsent, not both')
     .refine(v=>!v.verifyExisting||(Boolean(v.traceId)&&!v.confirmedAbsent),'Verification requires the original trace and cannot reset absence')
-    .refine(v=>v.verifyExisting||v.traceId===undefined,'Trace requires verification');
+    .refine(v=>v.verifyExisting||v.traceId===undefined,'Trace requires verification')
+    .refine(v=>!v.continuePreSubmit||v.acceptPossibleBlankDraft===true,'Continuation requires explicit possible-blank-draft acknowledgement')
+    .refine(v=>!v.acceptPossibleBlankDraft||v.continuePreSubmit===true,'Blank-draft acknowledgement requires explicit continuation')
+    .refine(v=>!v.continuePreSubmit||(!v.confirmedAbsent&&!v.confirmedPermalink&&!v.verifyExisting&&!v.traceId&&!v.attemptId),'Continuation uses only the canonical original Dzen attempt');
 
 export interface PublicationPackageIdentity {
     projectId: number;

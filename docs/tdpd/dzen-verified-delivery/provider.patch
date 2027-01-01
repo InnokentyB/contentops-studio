@@ -1,5 +1,5 @@
 diff --git a/services/provider-delivery/src/capabilities.ts b/services/provider-delivery/src/capabilities.ts
-index 01f36f69..910e3500 100644
+index 01f36f69..ed805f78 100644
 --- a/services/provider-delivery/src/capabilities.ts
 +++ b/services/provider-delivery/src/capabilities.ts
 @@ -13,7 +13,7 @@ export function registerDeliveryCapabilities(
@@ -7,7 +7,7 @@ index 01f36f69..910e3500 100644
      const hash = createHash('sha256');
      const ext = __filename.slice(__filename.lastIndexOf('.'));
 -    for (const name of ['runtime', 'runner', 'contract', 'vk-browser-adapter', 'vk-media-download', 'dzen-browser-adapter', 'journal', 'delivery-trace', 'trace-route', 'reconcile-route', 'clip-processing', 'vk-clip-readback', 'vk-publication-verification', 'vk-native-observation', 'vk-verification-route', 'capabilities']) {
-+    for (const name of ['runtime', 'runner', 'contract', 'vk-browser-adapter', 'vk-media-download', 'dzen-browser-adapter', 'journal', 'delivery-trace', 'trace-route', 'reconcile-route', 'clip-processing', 'vk-clip-readback', 'vk-publication-verification', 'vk-native-observation', 'vk-verification-route', 'dzen-write-fence', 'dzen-request-binding', 'dzen-media-download', 'dzen-editor-open', 'dzen-editor-inspection', 'dzen-public-url', 'dzen-native-verification', 'dzen-native-reader', 'dzen-native-receipt', 'dzen-verification-route', 'capabilities']) {
++    for (const name of ['runtime', 'runner', 'contract', 'vk-browser-adapter', 'vk-media-download', 'dzen-browser-adapter', 'journal', 'delivery-trace', 'trace-route', 'reconcile-route', 'clip-processing', 'vk-clip-readback', 'vk-publication-verification', 'vk-native-observation', 'vk-verification-route', 'dzen-write-fence', 'dzen-request-binding', 'dzen-media-download', 'dzen-editor-open', 'dzen-editor-inspection', 'dzen-public-url', 'dzen-native-verification', 'dzen-native-reader', 'dzen-native-receipt', 'dzen-verification-route', 'dzen-continuation', 'dzen-continuation-journal', 'capabilities']) {
          hash.update(readFileSync(join(__dirname, name + ext)));
      }
      const buildSha256 = hash.digest('hex');
@@ -409,6 +409,104 @@ index cbcd44c3..646e5c5c 100644
          }
      }
  }
+diff --git a/services/provider-delivery/src/dzen-continuation-journal.ts b/services/provider-delivery/src/dzen-continuation-journal.ts
+new file mode 100644
+index 00000000..01b3834f
+--- /dev/null
++++ b/services/provider-delivery/src/dzen-continuation-journal.ts
+@@ -0,0 +1,45 @@
++import {DatabaseSync} from 'node:sqlite';
++import {createHash} from 'node:crypto';
++import {z} from 'zod';
++import {bindingSchema,checkedObservation,type DeliveryBinding,type SubmitObservation} from './contract';
++import {dzenReceiptCodec} from './dzen-native-receipt';
++import {traceEventSchema,type DeliveryTraceEvent} from './delivery-trace';
++export const continuationAuthorizationSchema=z.object({protocol:z.literal('dzen-pre-submit-continuation/1'),authorizationId:z.number().int().positive(),actorId:z.string().regex(/^user:[1-9]\d*$/),acceptedPackageHash:z.string().regex(/^[a-f0-9]{64}$/),acceptPossibleBlankDraft:z.literal(true),originalTraceSha256:z.string().regex(/^[a-f0-9]{64}$/),issuedAt:z.iso.datetime(),expiresAt:z.iso.datetime()}).strict();
++const schema=z.object({binding:bindingSchema,authorization:continuationAuthorizationSchema,originalRecordSha256:z.string().regex(/^[a-f0-9]{64}$/),state:z.enum(['consumed','editing','submitted','uncertain','verified']),draftObservation:z.unknown().optional(),submitObservation:z.unknown().optional(),receipt:z.record(z.string(),z.unknown()).optional(),events:z.array(traceEventSchema).max(96)}).strict();
++export type ContinuationAuthorization=z.infer<typeof continuationAuthorizationSchema>;
++export const continuationDigest=(value:unknown):string=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
++/** Separate additive records in the existing FULL-durability database. Original custody and traces are never updated. */
++export class DzenContinuationJournal {
++    constructor(private db:DatabaseSync,private ensureOpen:()=>void){}
++    read(binding:DeliveryBinding){
++        this.ensureOpen();
++        if(!this.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='dzen_continuations'").get())return null;
++        const row=this.db.prepare('SELECT record FROM dzen_continuations WHERE attempt=?').get(binding.attemptId);if(!row)return null;
++        const record=schema.parse(JSON.parse(typeof row.record==='string'?row.record:'null'));
++        if(JSON.stringify(record.binding)!==JSON.stringify(binding))throw Error('RPD_BINDING_CONFLICT');
++        if((record.state==='verified')!==Boolean(record.receipt)||record.events.some(e=>e.projectId!==binding.projectId||e.taskId!==binding.taskId||e.attemptId!==binding.attemptId||e.provider!=='dzen'))throw Error('RPD_STORAGE');
++        if(record.draftObservation)checkedObservation(record.draftObservation,binding);
++        if(record.submitObservation){const seen=checkedObservation(record.submitObservation,binding);const draft=checkedObservation(record.draftObservation,binding);if(seen?.objectId!==draft?.objectId||seen?.editorUrl!==draft?.editorUrl)throw Error('RPD_STORAGE');}
++        if(record.receipt){const receipt=dzenReceiptCodec.decode(record.receipt,binding);const seen=checkedObservation(record.submitObservation,binding);if(!seen||receipt.objectId!==seen.objectId||!('verification' in receipt))throw Error('RPD_STORAGE');}
++        return record;
++    }
++    consume(binding:DeliveryBinding,authorization:ContinuationAuthorization,original:unknown):void {
++        this.ensureOpen();if(binding.provider!=='dzen')throw Error('RPD_SCOPE');
++        this.db.exec('CREATE TABLE IF NOT EXISTS dzen_continuations (attempt INTEGER PRIMARY KEY, authorization INTEGER NOT NULL UNIQUE, record TEXT NOT NULL)');
++        if(this.read(binding))throw Error('RPD_RECOVERY');
++        const record=schema.parse({binding,authorization,originalRecordSha256:continuationDigest(original),state:'consumed',events:[]});
++        this.db.prepare('INSERT INTO dzen_continuations VALUES(?,?,?)').run(binding.attemptId,authorization.authorizationId,JSON.stringify(record));
++    }
++    editing(binding:DeliveryBinding):void {const record=this.required(binding);if(record.state!=='consumed')throw Error('RPD_RECOVERY');this.write({...record,state:'editing'});}
++    draft(binding:DeliveryBinding,value:SubmitObservation):void {const record=this.required(binding);if(record.state!=='editing'||record.draftObservation)throw Error('RPD_RECOVERY');this.write({...record,draftObservation:checkedObservation(value,binding)});}
++    submit(binding:DeliveryBinding,value:SubmitObservation|undefined):void {
++        const record=this.required(binding),draft=checkedObservation(record.draftObservation,binding),seen=checkedObservation(value,binding);
++        if(record.state!=='editing'||!draft||!seen||draft.objectId!==seen.objectId||draft.editorUrl!==seen.editorUrl)throw Error('RPD_RECOVERY');
++        this.write({...record,state:'submitted',submitObservation:seen});
++    }
++    uncertain(binding:DeliveryBinding):void {const record=this.required(binding);if(record.state!=='verified')this.write({...record,state:'uncertain'});}
++    receipt(binding:DeliveryBinding,value:unknown):void {const record=this.required(binding),receipt=dzenReceiptCodec.decode(value,binding);const seen=checkedObservation(record.submitObservation,binding);if(!seen||seen.objectId!==receipt.objectId||!('verification' in receipt)||!['submitted','uncertain','verified'].includes(record.state))throw Error('RPD_RECOVERY');if(record.receipt&&JSON.stringify(record.receipt)!==JSON.stringify(receipt))throw Error('RPD_RECEIPT_CONFLICT');this.write({...record,state:'verified',receipt});}
++    trace(binding:DeliveryBinding,value:DeliveryTraceEvent):void {const record=this.required(binding);this.write({...record,events:[...record.events,traceEventSchema.parse(value)]});}
++    private required(binding:DeliveryBinding){const record=this.read(binding);if(!record)throw Error('RPD_RECOVERY');return record;}
++    private write(value:z.infer<typeof schema>):void {this.ensureOpen();const record=schema.parse(value);this.db.prepare('UPDATE dzen_continuations SET record=? WHERE attempt=?').run(JSON.stringify(record),record.binding.attemptId);}
++}
+diff --git a/services/provider-delivery/src/dzen-continuation.ts b/services/provider-delivery/src/dzen-continuation.ts
+new file mode 100644
+index 00000000..626d19a5
+--- /dev/null
++++ b/services/provider-delivery/src/dzen-continuation.ts
+@@ -0,0 +1,41 @@
++import type {DeliveryAdapter} from './runner';
++import type {DeliveryJournal} from './journal';
++import {decodePackage,type DeliveryPackage} from './contract';
++import {DeliveryTrace,deliveryTraceId} from './delivery-trace';
++import {continuationAuthorizationSchema,continuationDigest} from './dzen-continuation-journal';
++interface Options {journal:DeliveryJournal;adapter:DeliveryAdapter;withBrowser<T>(action:()=>Promise<T>):Promise<T>}
++/** An explicitly admitted reconciliation transition; never invokes ordinary runner/deliver or rewrites original custody. */
++export async function continueDzenPublication(options:Options,packet:DeliveryPackage,rawAuthorization:unknown){
++    const {journal,adapter}=options,binding=packet.binding;
++    decodePackage(JSON.stringify(packet),{projectId:binding.projectId,provider:binding.provider,accountId:binding.accountId,installationId:binding.installationId},Date.now());
++    const ordered=Object.fromEntries(Object.keys(packet.payload).sort().map(key=>[key,packet.payload[key]]));
++    if(continuationDigest(ordered)!==binding.packageDigest)throw Error('RPD_BINDING_CONFLICT');
++    if(binding.provider!=='dzen'||packet.operation!=='deliver_verified'||journal.quarantined())throw Error('RPD_RECOVERY');
++    const authorization=continuationAuthorizationSchema.parse(rawAuthorization),now=Date.now();
++    if(Date.parse(authorization.issuedAt)>now+5000||Date.parse(authorization.expiresAt)<=now||Date.parse(authorization.expiresAt)-Date.parse(authorization.issuedAt)>900000)throw Error('RPD_RECOVERY');
++    const original=journal.read(binding),trace=journal.readTrace(binding.taskId,deliveryTraceId(binding)),events=trace?.events,last=events?.at(-1);
++    if(!original||original.state!=='uncertain'||original.receipt||original.submitObservation||original.draftObservation||!events?.length||!last||last.event!=='completed'||!['RPD_UI_TIMEOUT','RPD_DZEN_EDITOR_NOT_OPENED','RPD_DZEN_WRITE_FENCE_VIOLATION'].includes(last.code)
++        ||events.some(e=>e.attemptId!==binding.attemptId||e.submitIntent||e.truncated||e.cleanupFailed||e.telemetryFailed||['caption_fill','image_upload','publish_control'].includes(e.phase))
++        ||continuationDigest(events)!==authorization.originalTraceSha256)throw Error('RPD_RECOVERY');
++    return options.withBrowser(async()=>{
++        const store=journal.continuations();store.consume(binding,authorization,original);
++        const controller=new AbortController(),deadline=Math.min(Date.parse(packet.expiresAt),Date.parse(authorization.expiresAt),Date.now()+165000);
++        const timer=setTimeout(()=>controller.abort(),Math.max(0,deadline-Date.now()));
++        const traceLog=new DeliveryTrace(binding,deadline,event=>store.trace(binding,event),Date.now);
++        const live=()=>{if(controller.signal.aborted||Date.now()>=deadline||journal.quarantined())throw Error('RPD_DEADLINE');};
++        let pending:Promise<unknown>|undefined;
++        try{
++            traceLog.phase('admission');
++            pending=adapter.publish(packet,{phase:phase=>{live();traceLog.phase(phase);},beforeMutation:async()=>{live();store.editing(binding);traceLog.intent('mutation_intent');},observeDraft:async value=>{live();store.draft(binding,value);},beforeSubmit:async value=>{live();store.submit(binding,value);traceLog.intent('submit_intent');}},controller.signal);
++            const abort=new Promise<never>((_resolve,reject)=>controller.signal.addEventListener('abort',()=>reject(Error('RPD_DEADLINE')),{once:true}));
++            const receipt=await Promise.race([pending,abort]);live();store.receipt(binding,receipt);return store.read(binding)!.receipt!;
++        }catch(error:unknown){controller.abort();store.uncertain(binding);traceLog.fail(error);throw error;
++        }finally{
++            clearTimeout(timer);controller.abort();
++            let stopTimer:ReturnType<typeof setTimeout>|undefined;
++            try{await Promise.race([adapter.stop(),new Promise<never>((_resolve,reject)=>{stopTimer=setTimeout(()=>reject(Error('RPD_CLEANUP_FAILED')),10000);})]);}
++            catch{journal.quarantine();traceLog.cleanupFailure();throw Error('RPD_CLEANUP_FAILED');}
++            finally{clearTimeout(stopTimer);traceLog.finish()}
++        }
++    });
++}
 diff --git a/services/provider-delivery/src/dzen-editor-inspection.ts b/services/provider-delivery/src/dzen-editor-inspection.ts
 new file mode 100644
 index 00000000..238fb2f7
@@ -763,40 +861,53 @@ index 00000000..dfa4289d
 +}
 diff --git a/services/provider-delivery/src/dzen-verification-route.ts b/services/provider-delivery/src/dzen-verification-route.ts
 new file mode 100644
-index 00000000..ab2861cd
+index 00000000..ec59b1ef
 --- /dev/null
 +++ b/services/provider-delivery/src/dzen-verification-route.ts
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,79 @@
 +import {createHash} from 'node:crypto';
 +import type {FastifyInstance} from 'fastify';
 +import {z} from 'zod';
-+import {bindingSchema,assertScope,type DeliveryReceipt,type DeliveryScope,type SubmitObservation} from './contract';
++import {bindingSchema,assertScope,checkedObservation,type DeliveryBinding,type DeliveryReceipt,type DeliveryScope,type SubmitObservation} from './contract';
 +import type {DeliveryJournal} from './journal';
 +import {verifyBearerToken} from './runtime-config';
 +import type {DzenNativeProof} from './dzen-native-verification';
 +import {dzenReceiptCodec} from './dzen-native-receipt';
 +import {deliveryTraceId} from './delivery-trace';
 +import {dzenEditorInspectionSchema} from './dzen-editor-inspection';
++import {continuationAuthorizationSchema,continuationDigest} from './dzen-continuation-journal';
++import {continueDzenPublication} from './dzen-continuation';
++import type {DeliveryAdapter} from './runner';
 +const payloadSchema=z.object({placement:z.enum(['article','post']),title:z.string().max(1000).optional(),text:z.string().min(1).max(50000),
 +    imageUrl:z.string().url().optional(),imageSha256:z.string().regex(/^[a-f0-9]{64}$/).optional()}).strict();
-+const inputSchema=z.object({binding:bindingSchema,traceId:z.string().regex(/^[a-f0-9]{32}$/),payload:payloadSchema}).strict();
++const inputSchema=z.object({binding:bindingSchema,traceId:z.string().regex(/^[a-f0-9]{32}$/),payload:payloadSchema,continuation:continuationAuthorizationSchema.optional()}).strict();
 +interface Options {scope:DeliveryScope;authTokenSha256:string;journal:DeliveryJournal<DeliveryReceipt>;
++    adapter?:DeliveryAdapter;
 +    withBrowser<T>(action:()=>Promise<T>):Promise<T>;
 +    observe(payload:Record<string,unknown>,original:SubmitObservation,signal:AbortSignal):Promise<DzenNativeProof>;
 +    inspectEditor?(accountId:string,signal:AbortSignal):Promise<z.infer<typeof dzenEditorInspectionSchema>>;
 +    stop():Promise<void>}
-+/** Read-only original-object reconciliation. It has no runner, mutation hook or Submit path. */
++/** Default reconciliation is read-only; explicit Owner continuation is separately consumed and never replays deliver. */
 +export function registerDzenVerificationRoute(app:FastifyInstance,prefix:string,options:Options):void {
 +    app.post(`${prefix}/verify-publication`,async(request,reply)=>{
 +        if(!verifyBearerToken(request.headers.authorization,options.authTokenSha256))return reply.code(401).send({code:'RPD_UNAUTHORIZED'});
++        let requestedBinding:DeliveryBinding|undefined;
 +        try{
 +            const value=typeof request.body==='string'?JSON.parse(request.body):request.body;
-+            const {binding,traceId,payload}=inputSchema.parse(value);assertScope(binding,options.scope);
++            const {binding,traceId,payload,continuation}=inputSchema.parse(value);assertScope(binding,options.scope);
 +            const ordered=Object.fromEntries(Object.keys(payload).sort().map(key=>[key,payload[key as keyof typeof payload]]));
 +            if(createHash('sha256').update(JSON.stringify(ordered)).digest('hex')!==binding.packageDigest)throw Error('RPD_BINDING_CONFLICT');
 +            if(traceId!==deliveryTraceId(binding))throw Error('RPD_BINDING_CONFLICT');
++            requestedBinding=binding;
 +            const retained=options.journal.read(binding),trace=options.journal.readTrace(binding.taskId,traceId);
-+            if(retained?.state==='uncertain'&&!retained.submitObservation&&options.inspectEditor){
++            if(continuation){
++                if(!options.adapter)throw Error('RPD_RECOVERY');
++                const now=Date.now();const receipt=await continueDzenPublication({...options,adapter:options.adapter},{protocol:'planner-delivery/1',operation:'deliver_verified',requestId:'owner-pre-submit-continuation',binding,payload,issuedAt:new Date(now-1000).toISOString(),expiresAt:new Date(now+170000).toISOString()},continuation);
++                return reply.send({protocol:'planner-dzen-publication-verification/1',binding,traceId,state:'VERIFIED',retryAllowed:false,nativeReadOnly:false,continuationAuthorizationId:continuation.authorizationId,receipt});
++            }
++            const continued=options.journal.continuations().read(binding);
++            if(continued&&(continued.originalRecordSha256!==continuationDigest(retained)||continued.authorization.originalTraceSha256!==continuationDigest(trace?.events)))throw Error('RPD_BINDING_CONFLICT');
++            if(retained?.state==='uncertain'&&!retained.submitObservation&&!continued&&options.inspectEditor){
 +                const events=trace?.events,last=events?.at(-1);
 +                if(!events?.length||!last||last.event!=='completed'||events.some(e=>e.attemptId!==binding.attemptId||e.submitIntent||e.truncated||e.cleanupFailed||e.telemetryFailed))throw Error('RPD_RECOVERY');
 +                const editorInspection=await options.withBrowser(async()=>{
@@ -806,17 +917,17 @@ index 00000000..ab2861cd
 +                    finally{clearTimeout(timer);controller.abort();try{await options.stop();}catch{options.journal.quarantine();throw Error('RPD_CLEANUP_FAILED');}}
 +                });
 +                if(JSON.stringify(options.journal.read(binding))!==JSON.stringify(retained))throw Error('RPD_BINDING_CONFLICT');
-+                return reply.code(409).send({code:'RPD_DZEN_EDITOR_OBJECT_NOT_RECORDED',traceId,binding,retryAllowed:false,nativeReadOnly:true,editorInspection});
++                return reply.code(409).send({code:'RPD_DZEN_EDITOR_OBJECT_NOT_RECORDED',traceId,binding,retryAllowed:false,nativeReadOnly:true,originalTraceSha256:continuationDigest(events),editorInspection});
 +            }
-+            const record=options.journal.submittedForVerification(binding,traceId);const original=record.submitObservation;
++            const record=continued??options.journal.submittedForVerification(binding,traceId);const original=checkedObservation(record.submitObservation,binding);
 +            if(!original||Boolean(payload.imageUrl)!==Boolean(payload.imageSha256))throw Error('RPD_RECOVERY');
 +            const receipt=await options.withBrowser(async()=>{
 +                const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),45000);
 +                try{
 +                    const verification=await options.observe(payload,original,controller.signal);
 +                    if(controller.signal.aborted)throw Error('RPD_DEADLINE');
-+                    const current=options.journal.submittedForVerification(binding,traceId);
-+                    if(JSON.stringify(current.submitObservation)!==JSON.stringify(original))throw Error('RPD_BINDING_CONFLICT');
++                    const current=continued?options.journal.continuations().read(binding):options.journal.submittedForVerification(binding,traceId);
++                    if(JSON.stringify(current?.submitObservation)!==JSON.stringify(original))throw Error('RPD_BINDING_CONFLICT');
 +                    return dzenReceiptCodec.decode({attemptId:binding.attemptId,generation:binding.generation,packageDigest:binding.packageDigest,
 +                        objectId:verification.objectId,publicUrl:verification.publicUrl,publishedAt:verification.observedAt,verification},binding);
 +                }finally{
@@ -824,11 +935,12 @@ index 00000000..ab2861cd
 +                    try{await options.stop();}catch{options.journal.quarantine();throw Error('RPD_CLEANUP_FAILED');}
 +                }
 +            });
-+            return reply.send({protocol:'planner-dzen-publication-verification/1',binding,traceId,state:'VERIFIED',retryAllowed:false,nativeReadOnly:true,receipt});
++            return reply.send({protocol:'planner-dzen-publication-verification/1',binding,traceId,state:'VERIFIED',retryAllowed:false,nativeReadOnly:true,...(continued?{continuationAuthorizationId:continued.authorization.authorizationId}:{}),receipt});
 +        }catch(error:unknown){
 +            if(error instanceof Error&&error.message==='RPD_CLEANUP_FAILED')options.journal.quarantine();
 +            const code=error instanceof Error&&/^RPD_[A-Z0-9_]{1,60}$/.test(error.message)?error.message:'RPD_DZEN_VERIFICATION_UNAVAILABLE';
-+            return reply.code(409).send({code,retryAllowed:false});
++            const diagnostic=requestedBinding?options.journal.continuations().read(requestedBinding)?.events.at(-1):undefined;
++            return reply.code(409).send({code,retryAllowed:false,...(diagnostic?{diagnostic}:{})});
 +        }
 +    });
 +}
@@ -872,10 +984,16 @@ index 00000000..ffe0cbbe
 +    }
 +}
 diff --git a/services/provider-delivery/src/journal.ts b/services/provider-delivery/src/journal.ts
-index e7181316..26bfe9a4 100644
+index e7181316..0318711c 100644
 --- a/services/provider-delivery/src/journal.ts
 +++ b/services/provider-delivery/src/journal.ts
-@@ -8,9 +8,9 @@ import {assertScope, bindingSchema, DeliveryBinding,
+@@ -3,14 +3,15 @@ import {DatabaseSync} from 'node:sqlite';
+ import {closeSync, lstatSync, mkdirSync, openSync, realpathSync, fsyncSync} from 'node:fs';
+ import {dirname, isAbsolute, join, resolve} from 'node:path';
+ import {z} from 'zod';
++import {DzenContinuationJournal} from './dzen-continuation-journal';
+ import {assertScope, bindingSchema, DeliveryBinding,
+     DeliveryScope, DeliveryReceipt, checkedObservation, SubmitObservation, submitObservationSchema, ReceiptCodec, ReceiptDocument, projectedReceiptCodec, scopeSchema} from './contract';
  
  const stateSchema = z.enum(['prepared', 'mutation_intent', 'submit_intent', 'uncertain', 'receipt', 'acknowledged']);
  const recordSchema = z.object({binding: bindingSchema, state: stateSchema,
@@ -887,7 +1005,15 @@ index e7181316..26bfe9a4 100644
  }
  function codecId(codec: ReceiptCodec<ReceiptDocument>): string {
      if (!/^[a-zA-Z0-9._-]{1,160}$/.test(codec.id)) throw Error('RPD_CODEC');
-@@ -131,9 +131,19 @@ export class DeliveryJournal<R extends ReceiptDocument = DeliveryReceipt> {
+@@ -45,6 +46,7 @@ function createPrivateFile(path: string): void {
+  * releases on process exit and never requires deleting a stale lock file.
+  */
+ export class DeliveryJournal<R extends ReceiptDocument = DeliveryReceipt> {
++    continuations():DzenContinuationJournal {this.ensureOpen();return new DzenContinuationJournal(this.db,()=>this.ensureOpen());}
+     private closed = false;
+     private failed = false;
+     private constructor(private db: DatabaseSync, private lock: DatabaseSync, private scope: DeliveryScope,
+@@ -131,9 +133,19 @@ export class DeliveryJournal<R extends ReceiptDocument = DeliveryReceipt> {
          if ((action === 'mutation_intent' && record.state !== 'prepared')
              || (action === 'submit_intent' && record.state !== 'mutation_intent')) throw Error('RPD_RECOVERY');
          const observed = action === 'submit_intent' ? checkedObservation(observation, record.binding) : undefined;
@@ -907,7 +1033,7 @@ index e7181316..26bfe9a4 100644
      /** Retain the full receipt through the trusted provider codec bound to original identity. */
      saveReceipt(input: DeliveryBinding, raw: unknown): void {
          const record = this.required(input), receipt = this.checked(raw, record.binding);
-@@ -206,7 +216,7 @@ export class DeliveryJournal<R extends ReceiptDocument = DeliveryReceipt> {
+@@ -206,7 +218,7 @@ export class DeliveryJournal<R extends ReceiptDocument = DeliveryReceipt> {
      /** Original submitted record only; inspection never reclaims, archives or resets custody. */
      submittedForVerification(input:DeliveryBinding,traceId:string):JournalRecord<R> {
          this.ensureOpen();
@@ -916,7 +1042,7 @@ index e7181316..26bfe9a4 100644
          const record=this.required(input);
          if(!['submit_intent','uncertain','receipt','acknowledged'].includes(record.state))throw Error('RPD_RECOVERY');
          const trace=this.readTrace(input.taskId,traceId);
-@@ -265,6 +275,10 @@ export class DeliveryJournal<R extends ReceiptDocument = DeliveryReceipt> {
+@@ -265,6 +277,10 @@ export class DeliveryJournal<R extends ReceiptDocument = DeliveryReceipt> {
              checkedObservation(record.submitObservation, record.binding);
              if (record.receipt && record.receipt.objectId !== record.submitObservation.objectId) throw Error('RPD_STORAGE');
          }
@@ -951,7 +1077,7 @@ index 00d52eae..0441baff 100644
                          if (!started || controller.signal.aborted || remaining() <= 0) throw Error('RPD_CANCELLED');
                          const observation = checkedObservation(value, binding);
 diff --git a/services/provider-delivery/src/runtime.ts b/services/provider-delivery/src/runtime.ts
-index 6a8d52a8..51769edd 100644
+index 6a8d52a8..89d0f94e 100644
 --- a/services/provider-delivery/src/runtime.ts
 +++ b/services/provider-delivery/src/runtime.ts
 @@ -21,6 +21,7 @@ import {
@@ -962,11 +1088,12 @@ index 6a8d52a8..51769edd 100644
  
  export interface RuntimeOptions {journal: string; profile: string; port: number; host: '127.0.0.1' | '0.0.0.0'}
  export interface MultiRuntimeOptions {
-@@ -127,6 +128,11 @@ export async function startActiveRuntime(input: ActiveRuntimeConfig, options: Ru
+@@ -127,6 +128,12 @@ export async function startActiveRuntime(input: ActiveRuntimeConfig, options: Ru
          });
          registerDeliveryCapabilities(app, config);
          registerTraceRoute(app,'',config.scope,config.authTokenSha256,journal);
 +        if(adapter instanceof DzenBrowserDeliveryAdapter)registerDzenVerificationRoute(app,'',{
++            adapter,
 +            scope:config.scope,authTokenSha256:config.authTokenSha256,journal,
 +            async withBrowser(action){if(browserBusy||runner.active)throw Error('RPD_BROWSER_BUSY');browserBusy=true;try{return await action();}finally{browserBusy=false;}},
 +            inspectEditor:(accountId,signal)=>adapter.inspectEditor(accountId,signal),observe:(payload,original,signal)=>adapter.observePublication(payload,original,signal),stop:()=>adapter.stop(),
@@ -974,12 +1101,13 @@ index 6a8d52a8..51769edd 100644
          if(adapter instanceof VkBrowserDeliveryAdapter)registerVkVerificationRoute(app,'',{
              scope:config.scope,authTokenSha256:config.authTokenSha256,journal,
              async withBrowser(action){if(browserBusy||runner.active)throw Error('RPD_BROWSER_BUSY');browserBusy=true;try{return await action();}finally{browserBusy=false;}},
-@@ -273,6 +279,12 @@ export async function startMultiActiveRuntime(
+@@ -273,6 +280,13 @@ export async function startMultiActiveRuntime(
      let browserBusy = false;
  
      const registerSlotRoutes = (slot: MultiProviderSlot, prefix: string): void => {
 +        const dzenAdapter=slot.adapter;
 +        if(dzenAdapter instanceof DzenBrowserDeliveryAdapter)registerDzenVerificationRoute(app,prefix,{
++            adapter:dzenAdapter,
 +            scope:slot.config.scope,authTokenSha256:slot.config.authTokenSha256,journal:slot.journal,
 +            async withBrowser(action){if(browserBusy||slots.some(s=>s.runner.active))throw Error('RPD_BROWSER_BUSY');browserBusy=true;try{return await action();}finally{browserBusy=false;}},
 +            inspectEditor:(accountId,signal)=>dzenAdapter.inspectEditor(accountId,signal),observe:(payload,original,signal)=>dzenAdapter.observePublication(payload,original,signal),stop:()=>dzenAdapter.stop(),
@@ -987,6 +1115,34 @@ index 6a8d52a8..51769edd 100644
          registerTraceRoute(app,prefix,slot.config.scope,slot.config.authTokenSha256,slot.journal);
          const vkAdapter=slot.adapter;
          if(vkAdapter instanceof VkBrowserDeliveryAdapter)registerVkVerificationRoute(app,prefix,{
+diff --git a/tests/tdpd/dzen-continuation.test.cjs b/tests/tdpd/dzen-continuation.test.cjs
+new file mode 100644
+index 00000000..29d50202
+--- /dev/null
++++ b/tests/tdpd/dzen-continuation.test.cjs
+@@ -0,0 +1,22 @@
++const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{createHash}=require('node:crypto');
++const base=process.env.RPD_DIST||'/opt/planner/rpd-dist';
++const {DeliveryJournal}=require(base+'/journal.js'),{DeliveryRunner}=require(base+'/runner.js'),{deliveryTraceId}=require(base+'/delivery-trace.js');
++const {continueDzenPublication}=require(base+'/dzen-continuation.js'),{dzenReceiptCodec}=require(base+'/dzen-native-receipt.js'),{verifyDzenObservation}=require(base+'/dzen-native-verification.js');
++const scope={projectId:7,provider:'dzen',accountId:'fixture-account',installationId:'fixture-slot'},payload={placement:'article',title:'Fixture',text:'Approved body.'};
++const binding={...scope,taskId:41,attemptId:81,jobId:null,workItemId:null,generation:1,revision:2,packageDigest:createHash('sha256').update(JSON.stringify(Object.fromEntries(Object.keys(payload).sort().map(k=>[k,payload[k]])))).digest('hex'),manifest:'fixture',key:'original-key'};
++const observation={objectId:'new-object',accountId:scope.accountId,editorUrl:'https://dzen.ru/profile/editor/id/fixture-account/new-object/edit'};
++async function fixture(t,submitted=false,failure='RPD_UI_TIMEOUT'){const root=fs.mkdtempSync(path.join(os.tmpdir(),'dzen-cont-')),dir=path.join(root,'journal');DeliveryJournal.initialize(dir,scope,dzenReceiptCodec);const journal=DeliveryJournal.open(dir,scope,dzenReceiptCodec);t.after(()=>{journal.close();fs.rmSync(root,{recursive:true,force:true});});const now=Date.now();const packet={protocol:'planner-delivery/1',operation:'deliver_verified',requestId:'fixture',binding,payload,issuedAt:new Date(now-1000).toISOString(),expiresAt:new Date(now+120000).toISOString()};
++ const runner=new DeliveryRunner({enabled:true,scope,journal,traceSink(){},control:{async start(){},async permit(){},async custody(){}},adapter:{async publish(_p,h){await h.beforeMutation();if(submitted)await h.beforeSubmit(observation);throw Error(failure);},async stop(){}}});await runner.run(JSON.stringify(packet));const trace=journal.readTrace(binding.taskId,deliveryTraceId(binding));const authorization={protocol:'dzen-pre-submit-continuation/1',authorizationId:900,actorId:'user:3',acceptedPackageHash:'a'.repeat(64),acceptPossibleBlankDraft:true,originalTraceSha256:createHash('sha256').update(JSON.stringify(trace.events)).digest('hex'),issuedAt:new Date(now-1000).toISOString(),expiresAt:new Date(now+120000).toISOString()};
++ const state={sends:0,submits:0,busy:false,crash:false},options={journal,async withBrowser(fn){if(state.busy)throw Error('RPD_BROWSER_BUSY');state.busy=true;try{return await fn();}finally{state.busy=false;}},adapter:{async publish(_p,h){state.sends++;await h.beforeMutation();await h.observeDraft(observation);if(state.crash)throw Error('RPD_UI_TIMEOUT');await h.beforeSubmit(observation);state.submits++;const verification=verifyDzenObservation({...observation,...payload},{url:'https://dzen.ru/a/new-object',canonical:'https://dzen.ru/a/new-object',accountIds:[scope.accountId],title:payload.title,text:payload.text,bodyCount:1,mediaIdentities:[],restricted:false});return{attemptId:binding.attemptId,generation:binding.generation,packageDigest:binding.packageDigest,objectId:observation.objectId,publicUrl:verification.publicUrl,publishedAt:verification.observedAt,verification};},async stop(){}}};return{journal,packet,authorization,options,state};}
++test('DZEN-C01 one continuation retains original journal and trace; duplicate cannot send',async t=>{const f=await fixture(t),old=f.journal.read(binding),trace=f.journal.readTrace(binding.taskId,deliveryTraceId(binding));const receipt=await continueDzenPublication(f.options,f.packet,f.authorization);assert.equal(receipt.objectId,'new-object');assert.equal(f.state.submits,1);assert.deepEqual(f.journal.read(binding),old);assert.deepEqual(f.journal.readTrace(binding.taskId,deliveryTraceId(binding)),trace);await assert.rejects(continueDzenPublication(f.options,f.packet,f.authorization),/RPD_RECOVERY/);assert.equal(f.state.sends,1);assert.equal(f.journal.continuations().read(binding).submitObservation.objectId,'new-object');});
++test('DZEN-C02 original Submit intent forbids continuation',async t=>{const f=await fixture(t,true);await assert.rejects(continueDzenPublication(f.options,f.packet,f.authorization),/RPD_RECOVERY/);assert.equal(f.state.sends,0);});
++for(const [name,change] of [['trace',{originalTraceSha256:'b'.repeat(64)}],['expired',{expiresAt:'2020-01-01T00:00:00.000Z'}],['owner acknowledgement',{acceptPossibleBlankDraft:false}]])test('DZEN-C03 reject '+name+' before mutation',async t=>{const f=await fixture(t);await assert.rejects(continueDzenPublication(f.options,f.packet,{...f.authorization,...change}));assert.equal(f.state.sends,0);});
++test('DZEN-C04 crash after draft checkpoint is retained and cannot restart Create',async t=>{const f=await fixture(t);f.state.crash=true;await assert.rejects(continueDzenPublication(f.options,f.packet,f.authorization));assert.equal(f.journal.continuations().read(binding).draftObservation.objectId,'new-object');assert.equal(f.state.submits,0);await assert.rejects(continueDzenPublication(f.options,f.packet,f.authorization));assert.equal(f.state.sends,1);});
++test('DZEN-C05 concurrent calls consume only one continuation',async t=>{const f=await fixture(t);const result=await Promise.allSettled([continueDzenPublication(f.options,f.packet,f.authorization),continueDzenPublication(f.options,f.packet,f.authorization)]);assert.equal(result.filter(x=>x.status==='fulfilled').length,1);assert.equal(f.state.sends,1);});
++test('DZEN-C06 busy executor does not consume authorization',async t=>{const f=await fixture(t);f.state.busy=true;await assert.rejects(continueDzenPublication(f.options,f.packet,f.authorization));assert.equal(f.journal.continuations().read(binding),null);});
++test('DZEN-C07 changed payload cannot use unchanged package binding',async t=>{const f=await fixture(t);await assert.rejects(continueDzenPublication(f.options,{...f.packet,payload:{...payload,text:'changed'}},f.authorization));assert.equal(f.state.sends,0);});
++test('DZEN-C08 a foreign account binding cannot read or consume local custody',async t=>{const f=await fixture(t);await assert.rejects(continueDzenPublication(f.options,{...f.packet,binding:{...binding,accountId:'foreign'}},f.authorization));assert.equal(f.state.sends,0);});
++test('DZEN-C09 a native rights denial is not an eligible early-editor failure',async t=>{const f=await fixture(t,false,'RPD_DZEN_CREATE_FORBIDDEN');await assert.rejects(continueDzenPublication(f.options,f.packet,f.authorization));assert.equal(f.state.sends,0);});
++test('DZEN-C10 truncated original evidence cannot authorize mutation',async t=>{const f=await fixture(t);const events=f.journal.readTrace(binding.taskId,deliveryTraceId(binding)).events;f.journal.appendTrace(binding,{...events.at(-1),truncated:true});await assert.rejects(continueDzenPublication(f.options,f.packet,f.authorization));assert.equal(f.state.sends,0);});
++test('DZEN-C11 changed native object cannot obtain final Submit',async t=>{const f=await fixture(t);f.options.adapter.publish=async(_p,h)=>{await h.beforeMutation();await h.observeDraft(observation);await h.beforeSubmit({...observation,objectId:'foreign-object'});f.state.submits++;};await assert.rejects(continueDzenPublication(f.options,f.packet,f.authorization));assert.equal(f.state.submits,0);assert.equal(f.journal.continuations().read(binding).submitObservation,undefined);});
++test('DZEN-C12 cleanup failure quarantines without returning a successful result or a secret',async t=>{const f=await fixture(t);f.options.adapter.stop=async()=>{throw Error('SECRET_MUST_NOT_ESCAPE');};await assert.rejects(continueDzenPublication(f.options,f.packet,f.authorization),/RPD_CLEANUP_FAILED/);assert.equal(f.journal.quarantined(),true);});
 diff --git a/tests/tdpd/dzen-editor-dom.cjs b/tests/tdpd/dzen-editor-dom.cjs
 new file mode 100644
 index 00000000..64bf3d79

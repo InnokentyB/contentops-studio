@@ -74,7 +74,7 @@ export interface UnifiedPublicationDeps {
     }): Promise<void>;
     listAttempts(projectId: number, taskId: number): Promise<UnifiedAttemptRecord[]>;
     dispatch(task: UnifiedTaskRecord, idempotencyKey: string,actorId?:string): Promise<UnifiedDispatchOutcome>;
-    reconcileDzenRemote?(task:UnifiedTaskRecord,actorId:string):Promise<UnifiedDispatchOutcome & {state:string}>;
+    reconcileDzenRemote?(task:UnifiedTaskRecord,actorId:string,continuePreSubmit?:boolean):Promise<UnifiedDispatchOutcome & {state:string}>;
     recordManualReconciliation(projectId: number, taskId: number, permalink: string): Promise<{ id: number; permalink: string | null }>;
     buildHandoffPack?(task: UnifiedTaskRecord): unknown;
     reconcileRemoteAbsent?(task: UnifiedTaskRecord): Promise<{ resolved: boolean; previousState: string | null }>;
@@ -234,9 +234,10 @@ export async function reconcilePublication(
     const owner = await requireOwner(deps, args.projectId, principal);
     const task = await deps.getTask(args.projectId, args.taskId);
     if (!task) throw Error('[TASK_NOT_FOUND]');
+    if(args.continuePreSubmit&&!['dzen','zen','zen_article'].includes(task.channel?.type??''))throw Error('[DZEN_CONTINUATION_SCOPE_REQUIRED]');
     if(['dzen','zen','zen_article'].includes(task.channel?.type??'')&&deps.reconcileDzenRemote&&!args.confirmedAbsent&&!args.confirmedPermalink){
         if(task.publication_fact?.outcome==='published')return{state:'ALREADY_PUBLISHED' as const,retryAllowed:false,factId:task.publication_fact.id,permalink:task.publication_fact.permalink};
-        return deps.reconcileDzenRemote(task,owner.actorId);
+        return deps.reconcileDzenRemote(task,owner.actorId,args.continuePreSubmit===true);
     }
     if(args.verifyExisting){
         if(task.publication_fact?.outcome==='published')return{state:'ALREADY_PUBLISHED' as const,retryAllowed:false,factId:task.publication_fact.id,permalink:task.publication_fact.permalink};

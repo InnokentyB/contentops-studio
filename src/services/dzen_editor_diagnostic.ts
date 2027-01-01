@@ -11,5 +11,5 @@ export const dzenEditorInspectionSchema=z.object({protocol:z.literal('dzen-edito
 export type DzenEditorInspection=z.infer<typeof dzenEditorInspectionSchema>;
 /** Closed native inspection only; it is neither object identity nor permission to send. */
 export class DzenEditorInspectionError extends RemotePublicationError {
-    constructor(traceId:string,readonly inspection:DzenEditorInspection){super('[DZEN_EDITOR_OBJECT_NOT_RECORDED] Original creation did not retain an object; native menu inspection is read-only.',traceId);}
+    constructor(traceId:string,readonly inspection:DzenEditorInspection,readonly originalTraceSha256?:string){super('[DZEN_EDITOR_OBJECT_NOT_RECORDED] Original creation did not retain an object; native menu inspection is read-only.',traceId);}
 }

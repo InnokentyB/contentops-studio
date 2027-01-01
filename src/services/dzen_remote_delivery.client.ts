@@ -123,6 +123,7 @@ export async function deliverDzenViaRemoteAdapter(
         fetchImpl?: FetchLike;
         nowMs?: () => number;
         verifyExisting?: boolean;
+        continuation?: {protocol:'dzen-pre-submit-continuation/1';authorizationId:number;actorId:string;acceptedPackageHash:string;acceptPossibleBlankDraft:true;originalTraceSha256:string;issuedAt:string;expiresAt:string};
     }
 ): Promise<DzenRemoteDeliveryResult> {
     const env = options?.env ?? process.env;
@@ -207,7 +208,7 @@ export async function deliverDzenViaRemoteAdapter(
                 'content-type': 'application/json',
                 authorization: `Bearer ${config.bearerToken}`,
             },
-            body: options?.verifyExisting?JSON.stringify({binding:packet.binding,traceId,payload}):serializedPacket,
+            body: options?.verifyExisting?JSON.stringify({binding:packet.binding,traceId,payload,...(options.continuation?{continuation:options.continuation}:{})}):serializedPacket,
             redirect: 'error',
             signal: AbortSignal.timeout(185_000),
         });
@@ -232,7 +233,7 @@ export async function deliverDzenViaRemoteAdapter(
     if (response.status === 409) {
         if(options?.verifyExisting&&body.code==='RPD_DZEN_EDITOR_OBJECT_NOT_RECORDED'&&body.traceId===traceId&&JSON.stringify(body.binding)===JSON.stringify(packet.binding)){
             const inspection=dzenEditorInspectionSchema.safeParse(body.editorInspection);
-            if(inspection.success&&(!inspection.data.articleHrefPath||inspection.data.articleHrefPath.startsWith(`/profile/editor/id/${config.accountId}/`)))throw new DzenEditorInspectionError(traceId,inspection.data);
+            if(inspection.success&&(!inspection.data.articleHrefPath||inspection.data.articleHrefPath.startsWith(`/profile/editor/id/${config.accountId}/`)))throw new DzenEditorInspectionError(traceId,inspection.data,typeof body.originalTraceSha256==='string'&&/^[a-f0-9]{64}$/.test(body.originalTraceSha256)?body.originalTraceSha256:undefined);
         }
         const parsedCode=deliveryCode.safeParse(body.code);const code=parsedCode.success?parsedCode.data:'RPD_BLOCKED';
         throw new RemotePublicationError(`[DZEN_REMOTE_DELIVERY_BLOCKED] Remote Dzen adapter blocked delivery (${code}); reconcile the original attempt.`,traceId,diagnostic);
