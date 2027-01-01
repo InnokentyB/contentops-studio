@@ -13,3 +13,7 @@ export type DzenEditorInspection=z.infer<typeof dzenEditorInspectionSchema>;
 export class DzenEditorInspectionError extends RemotePublicationError {
     constructor(traceId:string,readonly inspection:DzenEditorInspection,readonly originalTraceSha256?:string){super('[DZEN_EDITOR_OBJECT_NOT_RECORDED] Original creation did not retain an object; native menu inspection is read-only.',traceId);}
 }
+export const dzenRetainedDraftSchema=z.object({protocol:z.literal('dzen-retained-draft/1'),objectId:z.string().regex(/^[\w-]{1,200}$/),accountMatched:z.literal(true),editorLoaded:z.boolean(),titleMatches:z.boolean(),bodyMatches:z.boolean(),fileInputCount:z.number().int().min(0).max(100),imageInputCount:z.number().int().min(0).max(100),fileAccepts:z.array(z.string().regex(/^[a-zA-Z0-9*/., +_-]{0,160}$/)).max(12),imageCount:z.number().int().min(0).max(100),imageControlLabels:z.array(z.string().max(80)).max(8),publishControlCount:z.number().int().min(0).max(20),blockedWrites:z.number().int().min(0).max(1000)}).strict();
+export class DzenRetainedDraftError extends RemotePublicationError {
+    constructor(traceId:string,readonly inspection:z.infer<typeof dzenRetainedDraftSchema>){super('[DZEN_RETAINED_DRAFT_UNSUBMITTED] Original draft is retained; no final Submit was reached. Read-only inspection grants no retry.',traceId);}
+}
