@@ -1,0 +1,4 @@
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+# Preserve the exact existing browser, sandbox, VK code, entrypoint and session/journal mounts.
+COPY --chown=10071:10071 provider-release/ /opt/planner/rpd-dist/

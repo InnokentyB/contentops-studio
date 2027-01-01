@@ -159,3 +159,7 @@ canonical-publication confirmation separately. Reading a trace opens no VK
 session, publishes nothing, resets nothing and grants no retry. Old unrecorded
 attempts remain `NOT_RECORDED`; unknown outcomes require original-attempt
 reconciliation. Details: `docs/operations/publication-tracing.md`.
+
+### Dzen: Owner-approved early pre-Submit continuation
+
+Default `ba_reconcile_publication({projectId, taskId})` remains read-only. When the original retained attempt has a complete proven early-editor failure before final Submit, an Owner may explicitly acknowledge a possible unidentified blank draft and call `ba_reconcile_publication({projectId, taskId, continuePreSubmit: true, acceptPossibleBlankDraft: true})`. This consumes one protected continuation of the exact accepted package through the registered adapter. It never resets/replays ordinary deliver or adopts a similar old draft. Repeated calls cannot create or Submit again; any new uncertainty requires read-only reconciliation. No manual URL, absence reset, alternate task/key or direct provider fallback is permitted. Success requires the actual native public object and canonical PublicationFact; see `docs/tdpd/dzen-verified-delivery/CONTINUATION.md`.

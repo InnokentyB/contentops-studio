@@ -1,0 +1,4 @@
+const test=require('node:test'),assert=require('node:assert/strict');
+const base=process.env.PLANNER_DIST||'/opt/planner/dist';
+const {reconcilePublicationInput}=require(base+'/services/unified_publication_contract.js');
+test('Dzen continuation is an explicit acknowledged recovery mode, not a resend or manual URL',()=>{const value={projectId:7,taskId:41,continuePreSubmit:true,acceptPossibleBlankDraft:true};assert.equal(reconcilePublicationInput.safeParse(value).success,true);for(const extra of [{acceptPossibleBlankDraft:false},{confirmedAbsent:true},{confirmedPermalink:'https://dzen.ru/a/fixture'},{verifyExisting:true,traceId:'a'.repeat(32)},{attemptId:81}])assert.equal(reconcilePublicationInput.safeParse({...value,...extra}).success,false);assert.equal(reconcilePublicationInput.safeParse({projectId:7,taskId:41,acceptPossibleBlankDraft:true}).success,false);});

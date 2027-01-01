@@ -2,7 +2,7 @@ import {persistPublicationTrace} from './publication_trace';
 import {publicationRemoteFailureOutcome} from './publication_remote_outcome';
 import prisma from '../db';
 import { isVkRemoteDeliveryReady, deliverVkViaRemoteAdapter, reconcileAbsentVkRemoteTask } from './vk_remote_delivery.client';
-import { isDzenRemoteDeliveryReady, deliverDzenViaRemoteAdapter } from './dzen_remote_delivery.client';
+import { isDzenRemoteDeliveryReady } from './dzen_remote_delivery.client';
 import { isDzenPublicationPlatform } from './vk_publication_route_contract';
 import { isDevtoApiReady, publishDevtoArticle } from './devto_api.service';
 import { isManualOnlyPlatform, normalizePlatformType } from './platform_catalog';
@@ -17,6 +17,8 @@ import type { UnifiedDispatchOutcome, UnifiedPublicationDeps, UnifiedTaskRecord 
 import type { Prisma } from '@prisma/client';
 import {reconcileVerifiedVkPublication} from './vk_verified_reconciliation';
 import {recoverAbsentVkPublication,vkAbsenceRecoveryDependencies} from './vk_absence_recovery';
+import {publishVerifiedDzenTask,reconcileVerifiedDzenTask} from './dzen_verified_delivery';
+import {DZEN_CLAIM_COMMAND} from './dzen_publication_claim';
 
 function asRecord(value: unknown): Record<string, unknown> {
     return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -218,7 +220,7 @@ function createDeps(client: Prisma.TransactionClient | typeof prisma): UnifiedPu
             });
             return rows;
         },
-        async dispatch(task, idempotencyKey): Promise<UnifiedDispatchOutcome> {
+        async dispatch(task, idempotencyKey,actorId): Promise<UnifiedDispatchOutcome> {
             if (!task.channel) throw Error('[CHANNEL_INACTIVE]');
             if (resolveEffectiveTransport(task.channel).transport === 'manual_handoff') {
                 return {
@@ -245,31 +247,8 @@ function createDeps(client: Prisma.TransactionClient | typeof prisma): UnifiedPu
                 }
             }
             if (isDzenPublicationPlatform(task.channel.type)) {
-                try {
-                    const rawText = task.draft_text ?? '';
-                    const isPost = task.visual_placement === 'feed' || task.visual_placement === 'post';
-                    const firstLine = rawText.split(/\r?\n/, 1)[0]?.replace(/^#+\s*/, '').trim() ?? '';
-                    const res = await deliverDzenViaRemoteAdapter({
-                        projectId: task.project_id,
-                        taskId: task.id,
-                        channel: {
-                            id: task.channel.id,
-                            type: task.channel.type,
-                            config: (task.channel.config ?? {}) as Record<string, unknown>,
-                        },
-                        placement: isPost ? 'post' : 'article',
-                        title: isPost ? undefined : firstLine,
-                        text: rawText,
-                        imageUrl: task.selected_asset?.file_url,
-                        idempotencyKey,
-                    });
-                    return { outcome: 'published', permalink: res.publishedLink };
-                } catch (err: unknown) {
-                    const msg = err instanceof Error ? err.message : '';
-                    const pre = /^\[DZEN_REMOTE_DELIVERY_FAILED_BEFORE_SUBMIT:([A-Z0-9_]+)\]/.exec(msg);
-                    if (pre) return { outcome: 'failed_before_submit', reason: pre[1], retryAllowed: true };
-                    return { outcome: 'uncertain_after_submit', reason: 'DZEN_PUBLICATION_UNCERTAIN', retryAllowed: false };
-                }
+                if(!actorId)throw Error('[OWNER_REQUIRED]');
+                return publishVerifiedDzenTask({projectId:task.project_id,taskId:task.id,actorId},idempotencyKey);
             }
             const canonicalType = normalizePlatformType(task.channel.type);
             if (canonicalType === 'linkedin') {
@@ -321,6 +300,7 @@ function createDeps(client: Prisma.TransactionClient | typeof prisma): UnifiedPu
             const task=await client.contentItem.findFirst({where:{id:taskId,project_id:projectId},select:{channel:{select:{type:true,config:true}}}});
             if(!task?.channel)throw Error('[PUBLICATION_TASK_NOT_FOUND]');
             if(task.channel?.type==='vk')throw Error('[CANONICAL_FACT_RECONCILIATION_REQUIRED] Verified VK canonical fact lifecycle is required; task status/link cannot substitute for a fact');
+            if(isDzenPublicationPlatform(task.channel.type)&&await client.workflowEvent.findFirst({where:{project_id:projectId,content_item_id:taskId,command:DZEN_CLAIM_COMMAND},select:{id:true}}))throw Error('[DZEN_VERIFIED_RECONCILIATION_REQUIRED] Read the retained original object through the registered Dzen adapter; a manual URL cannot substitute for a canonical fact.');
             const parsedUrl = assertSafePublicHttpsUrl(permalink);
             const domainCheck = isDomainAllowedForChannel(parsedUrl, task.channel.config);
             if (!domainCheck.allowed) {
@@ -343,6 +323,7 @@ function createDeps(client: Prisma.TransactionClient | typeof prisma): UnifiedPu
             }
             return { resolved: false, previousState: null };
         },
+        reconcileDzenRemote(task,actorId,continuePreSubmit){return reconcileVerifiedDzenTask({projectId:task.project_id,taskId:task.id,actorId},continuePreSubmit);},
         async recoverRemoteAbsence(task,actorId) {
             return recoverAbsentVkPublication({projectId:task.project_id,taskId:task.id,actorId},vkAbsenceRecoveryDependencies(prisma));
         },

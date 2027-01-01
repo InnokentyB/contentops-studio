@@ -10,6 +10,7 @@ import { ownerManualFactPolicy, type OwnerManualFactPolicy } from './owner_manua
 import { isOwnerManualFact, OWNER_MANUAL_EVIDENCE_PREFIX } from './owner_manual_publication_fence';
 import { ownerManualFactReadback } from './owner_manual_publication_readback';
 import { assertOwnerManualObjectAvailable } from './owner_manual_publication_identity';
+import {verifiedDzenFactReadback} from './dzen_publication_readback';
 
 export type ArtifactKind = 'post' | 'article' | 'video' | 'story' | 'email' | 'comment' | 'other';
 export type PublicationOutcome = 'published' | 'blocked' | 'removed' | 'restricted';
@@ -127,6 +128,7 @@ function serializeFact(fact: any) {
 
 export class PublicationFactService {
     async record(args: RecordPublicationFactArgs) {
+        if(args.evidence?.ref.startsWith('dzen-registered-native:')&&(args.confirmationMode!=='automatic'||!args.beforeWrite||!args.afterWrite))throw Error('[DZEN_NATIVE_FACT_POLICY_REQUIRED] Verified Dzen provenance requires the registered sender/reconciler; use the original-attempt Planner workflow.');
         const manual = ownerManualFactPolicy(args.ownerManualPolicy);
         if (manual && (args.confirmationMode !== 'manual' || args.beforeWrite || args.afterWrite
             || args.browserWorkItemId !== undefined || args.clipConfirmation)) {
@@ -343,7 +345,7 @@ export class PublicationFactService {
             where: { project_id: projectId, content_item_id: taskId }
         });
         if (!fact) throw new Error('PUBLICATION_FACT_NOT_FOUND');
-        return { ...serializeFact(fact), ...await ownerManualFactReadback(prisma, fact) };
+        return { ...serializeFact(fact), ...await ownerManualFactReadback(prisma, fact), ...await verifiedDzenFactReadback(prisma,fact) };
     }
 
     async listCheckpoints(params: { projectId: number; actorId: string; status?: string; dueBefore?: string; channelId?: number }) {

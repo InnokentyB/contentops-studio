@@ -1,0 +1,1444 @@
+diff --git a/services/provider-delivery/src/capabilities.ts b/services/provider-delivery/src/capabilities.ts
+index 01f36f69..a0b429fb 100644
+--- a/services/provider-delivery/src/capabilities.ts
++++ b/services/provider-delivery/src/capabilities.ts
+@@ -13,7 +13,7 @@ export function registerDeliveryCapabilities(
+ ): void {
+     const hash = createHash('sha256');
+     const ext = __filename.slice(__filename.lastIndexOf('.'));
+-    for (const name of ['runtime', 'runner', 'contract', 'vk-browser-adapter', 'vk-media-download', 'dzen-browser-adapter', 'journal', 'delivery-trace', 'trace-route', 'reconcile-route', 'clip-processing', 'vk-clip-readback', 'vk-publication-verification', 'vk-native-observation', 'vk-verification-route', 'capabilities']) {
++    for (const name of ['runtime', 'runner', 'contract', 'vk-browser-adapter', 'vk-media-download', 'dzen-browser-adapter', 'journal', 'delivery-trace', 'trace-route', 'reconcile-route', 'clip-processing', 'vk-clip-readback', 'vk-publication-verification', 'vk-native-observation', 'vk-verification-route', 'dzen-write-fence', 'dzen-request-binding', 'dzen-media-download', 'dzen-editor-open', 'dzen-editor-inspection', 'dzen-public-url', 'dzen-native-verification', 'dzen-native-reader', 'dzen-native-receipt', 'dzen-verification-route', 'dzen-continuation', 'dzen-continuation-journal', 'dzen-retained-draft', 'capabilities']) {
+         hash.update(readFileSync(join(__dirname, name + ext)));
+     }
+     const buildSha256 = hash.digest('hex');
+@@ -35,6 +35,10 @@ export function registerDeliveryCapabilities(
+                 maxPackageBytes: 65536,
+                 chromiumSandbox: true,
+                 nativeSession: 'NOT_CHECKED',
++                verificationProtocol:'planner-dzen-publication-verification/1',
++                nativePublicationProof:'dzen-native-publication/1',
++                deliveryOperation:'deliver_verified',
++                verifiedFormats:['article_image'],
+                 publicationAuthorized: false,
+             });
+         }
+diff --git a/services/provider-delivery/src/contract.ts b/services/provider-delivery/src/contract.ts
+index 5f5525ab..04d76f98 100644
+--- a/services/provider-delivery/src/contract.ts
++++ b/services/provider-delivery/src/contract.ts
+@@ -1,4 +1,5 @@
+ import {z} from 'zod';
++import {dzenPublicTarget} from './dzen-public-url';
+ 
+ const id = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+ const token = z.string().regex(/^[a-zA-Z0-9._:-]{1,160}$/);
+@@ -14,7 +15,8 @@ export const bindingSchema = scopeSchema.extend({taskId: id, attemptId: id,
+     revision: id, packageDigest: digest, manifest: z.string().min(1).max(200), key: canonicalIdentifier}).strict();
+ export type DeliveryBinding = z.infer<typeof bindingSchema>;
+ /** Actual pre-submit native identity; supplied by the provider, never synthesized. */
+-export const submitObservationSchema = z.object({objectId: z.string().regex(/^[\w-]{1,200}$/), accountId: canonicalIdentifier}).strict();
++export const submitObservationSchema = z.object({objectId: z.string().regex(/^[\w-]{1,200}$/), accountId: canonicalIdentifier,
++    imageIdentity:z.string().regex(/^[a-zA-Z0-9._:/-]{1,400}$/).optional(),editorUrl:z.string().url().max(2048).optional()}).strict();
+ export type SubmitObservation = z.infer<typeof submitObservationSchema>;
+ /** Dzen requires an observed object before Submit; VK may have no object yet. */
+ export function checkedObservation(value: unknown, binding: DeliveryBinding): SubmitObservation | undefined {
+@@ -25,7 +27,7 @@ export function checkedObservation(value: unknown, binding: DeliveryBinding): Su
+ }
+ 
+ const packageSchema = z.object({protocol: z.literal('planner-delivery/1'), requestId: token,
+-    operation: z.literal('deliver'), binding: bindingSchema, issuedAt: z.iso.datetime(),
++    operation: z.enum(['deliver','deliver_verified']), binding: bindingSchema, issuedAt: z.iso.datetime(),
+     expiresAt: z.iso.datetime(), payload: z.record(z.string(), z.unknown())}).strict();
+ export type DeliveryPackage = z.infer<typeof packageSchema>;
+ /** Sanitized receipt custody DTO; provider-specific canonical proof remains separate. */
+@@ -53,6 +55,7 @@ export function decodePackage(raw: string, trustedScope: DeliveryScope, now: num
+     if (!result.success || !Number.isFinite(now)) throw Error('RPD_INVALID');
+     const packet = result.data;
+     assertScope(packet.binding, trustedScope);
++    if(packet.operation==='deliver_verified'&&trustedScope.provider!=='dzen')throw Error('RPD_INVALID');
+     if (trustedScope.provider === 'dzen' && Buffer.byteLength(raw, 'utf8') > 65536) throw Error('RPD_SIZE');
+     const issued = Date.parse(packet.issuedAt), expires = Date.parse(packet.expiresAt);
+     if (issued > now || expires <= now || expires <= issued || expires - issued > 180000) throw Error('RPD_EXPIRED');
+@@ -76,7 +79,7 @@ export function checkedReceipt(raw: unknown, binding: DeliveryBinding): Delivery
+         || receipt.packageDigest !== binding.packageDigest) throw Error('RPD_RECEIPT');
+     const url = new URL(receipt.publicUrl);
+     const valid = binding.provider === 'dzen'
+-        ? receipt.publicUrl === `https://dzen.ru/a/${receipt.objectId}`
++        ? ['article','post'].some(kind=>receipt.publicUrl===dzenPublicTarget(receipt.objectId,kind))
+         : /^https:\/\/vk\.com\/(?:wall|clip)-\d+_\d+$/.test(receipt.publicUrl);
+     if (!valid || url.username || url.password || url.port || url.search || url.hash) throw Error('RPD_RECEIPT');
+     return receipt;
+diff --git a/services/provider-delivery/src/delivery-trace.ts b/services/provider-delivery/src/delivery-trace.ts
+index 717cdbca..c65d529c 100644
+--- a/services/provider-delivery/src/delivery-trace.ts
++++ b/services/provider-delivery/src/delivery-trace.ts
+@@ -1,9 +1,9 @@
+ import { createHash } from 'node:crypto';
+ import { z } from 'zod';
+ import type { DeliveryBinding } from './contract';
+-export const deliveryPhase = z.enum(['admission', 'adapter', 'media_download', 'browser_launch', 'session_check', 'inventory_before', 'composer_open', 'clip_menu', 'video_upload', 'caption_wait', 'caption_fill', 'processing_wait', 'submit_control', 'submit_click', 'readback', 'mutation_intent', 'submit_intent', 'receipt_store', 'custody', 'cleanup', 'completed']);
++export const deliveryPhase = z.enum(['admission', 'adapter', 'media_download', 'browser_launch', 'session_check', 'inventory_before', 'composer_open', 'clip_menu', 'video_upload', 'image_upload', 'caption_wait', 'caption_fill', 'processing_wait', 'submit_control', 'submit_click', 'readback', 'mutation_intent', 'submit_intent', 'receipt_store', 'custody', 'cleanup', 'completed']);
+ export type DeliveryPhase = z.infer<typeof deliveryPhase>;
+-const codes = ['RPD_OK', 'RPD_OPERATION_FAILED', 'RPD_BROWSER_LAUNCH', 'RPD_DEADLINE', 'RPD_CANCELLED', 'RPD_RECOVERY', 'RPD_STORAGE', 'RPD_RECEIPT', 'RPD_RECEIPT_CONFLICT', 'RPD_CLEANUP_FAILED', 'RPD_LOGIN_REQUIRED', 'RPD_CHALLENGE_REQUIRED', 'RPD_VK_READBACK_MISSING', 'RPD_VK_NATIVE_DOM_UNCONFIRMED', 'RPD_VK_NATIVE_NAVIGATION_UNCONFIRMED', 'RPD_VK_READBACK_AMBIGUOUS', 'RPD_VK_CLIP_READBACK_MISSING', 'RPD_VK_CLIP_READBACK_NAVIGATION_FAILED', 'RPD_VK_CLIP_READBACK_DOM_FAILED', 'RPD_VK_VIDEO_REQUIRED', 'RPD_VK_TEXT', 'RPD_MEDIA_ORIGIN', 'RPD_MEDIA_SIZE', 'RPD_MEDIA_TYPE', 'RPD_MEDIA_FETCH', 'RPD_TRACE_OVERFLOW', 'RPD_TRACE_PHASE', 'RPD_TRACE_STORAGE', 'RPD_VK_PROCESSING_NOT_READY', 'RPD_UI_TIMEOUT', 'RPD_VIDEO_ORIGIN', 'RPD_VIDEO_FETCH', 'RPD_VIDEO_SIZE', 'RPD_VIDEO_TYPE', 'RPD_IMAGE_URL', 'RPD_IMAGE_FETCH', 'RPD_IMAGE_SIZE'] as const;
++const codes = ['RPD_OK', 'RPD_OPERATION_FAILED', 'RPD_BROWSER_LAUNCH', 'RPD_DEADLINE', 'RPD_CANCELLED', 'RPD_RECOVERY', 'RPD_STORAGE', 'RPD_RECEIPT', 'RPD_RECEIPT_CONFLICT', 'RPD_CLEANUP_FAILED', 'RPD_LOGIN_REQUIRED', 'RPD_CHALLENGE_REQUIRED', 'RPD_VK_READBACK_MISSING', 'RPD_VK_NATIVE_DOM_UNCONFIRMED', 'RPD_VK_NATIVE_NAVIGATION_UNCONFIRMED', 'RPD_VK_READBACK_AMBIGUOUS', 'RPD_VK_CLIP_READBACK_MISSING', 'RPD_VK_CLIP_READBACK_NAVIGATION_FAILED', 'RPD_VK_CLIP_READBACK_DOM_FAILED', 'RPD_VK_VIDEO_REQUIRED', 'RPD_VK_TEXT', 'RPD_MEDIA_ORIGIN', 'RPD_MEDIA_SIZE', 'RPD_MEDIA_TYPE', 'RPD_MEDIA_FETCH', 'RPD_TRACE_OVERFLOW', 'RPD_TRACE_PHASE', 'RPD_TRACE_STORAGE', 'RPD_VK_PROCESSING_NOT_READY', 'RPD_UI_TIMEOUT', 'RPD_VIDEO_ORIGIN', 'RPD_VIDEO_FETCH', 'RPD_VIDEO_SIZE', 'RPD_VIDEO_TYPE', 'RPD_IMAGE_URL', 'RPD_IMAGE_FETCH', 'RPD_IMAGE_SIZE', 'RPD_DZEN_IDENTITY_UNCONFIRMED', 'RPD_DZEN_IMAGE_HASH_REQUIRED', 'RPD_DZEN_IMAGE_HASH_MISMATCH', 'RPD_DZEN_IMAGE_IDENTITY_UNCONFIRMED', 'RPD_DZEN_TITLE', 'RPD_DZEN_TEXT', 'RPD_DZEN_ACCOUNT_INVALID', 'RPD_TEMP_CLEANUP_FAILED', 'RPD_DZEN_VERIFICATION_PROTOCOL_REQUIRED', 'RPD_DZEN_WRITE_FENCE_VIOLATION', 'RPD_DZEN_SUBMIT_NOT_OBSERVED', 'RPD_DZEN_FORMAT_NOT_VERIFIED', 'RPD_DZEN_DRAFT_RETENTION_REQUIRED', 'RPD_DZEN_CREATE_AUTH_REQUIRED', 'RPD_DZEN_CREATE_FORBIDDEN', 'RPD_DZEN_CREATE_RATE_LIMITED', 'RPD_DZEN_CREATE_HTTP_FAILED', 'RPD_DZEN_EDITOR_NOT_OPENED', 'RPD_DZEN_EDITOR_AMBIGUOUS'] as const;
+ export const deliveryCode = z.enum(codes);
+ export function safeDeliveryCode(error: unknown): z.infer<typeof deliveryCode> {
+     if (error instanceof Error && error.name === 'TimeoutError') return 'RPD_UI_TIMEOUT';
+diff --git a/services/provider-delivery/src/dzen-browser-adapter.ts b/services/provider-delivery/src/dzen-browser-adapter.ts
+index cbcd44c3..8627f8c1 100644
+--- a/services/provider-delivery/src/dzen-browser-adapter.ts
++++ b/services/provider-delivery/src/dzen-browser-adapter.ts
+@@ -1,31 +1,30 @@
+-import {mkdirSync, unlinkSync, writeFileSync} from 'node:fs';
++import {unlinkSync} from 'node:fs';
+ import {join} from 'node:path';
+-import {randomBytes} from 'node:crypto';
+ import {chromium, type BrowserContext, type Page} from 'playwright';
+ import {
+-    checkedReceipt,
+     type DeliveryPackage,
+     type DeliveryReceipt,
+-    type ReceiptCodec,
+     type SubmitObservation,
+ } from './contract';
+ import type {DeliveryAdapter} from './runner';
+-
+-export const dzenReceiptCodec: ReceiptCodec<DeliveryReceipt> = {
+-    id: 'rpd-dzen-browser-v1',
+-    decode: checkedReceipt,
+-};
++import {readDzenPublishedObject} from './dzen-native-reader';
++import {dzenImageIdentity} from './dzen-native-verification';
++import {dzenReceiptCodec} from './dzen-native-receipt';
++import type {DeliveryPhase} from './delivery-trace';
++import {originalDzenEditorUrl} from './dzen-public-url';
++import {DzenWriteFence} from './dzen-write-fence';
++import {downloadBoundedDzenImage} from './dzen-media-download';
++import {inspectDzenEditor} from './dzen-editor-inspection';
++import {openDzenEditor,clickDzenArticleCreation} from './dzen-editor-open';
++import {inspectRetainedDzenDraft} from './dzen-retained-draft';
++export {dzenReceiptCodec} from './dzen-native-receipt';
+ 
+ const DZEN_ORIGIN = 'https://dzen.ru';
+ const SAFE_DZEN_ID_RE = /^[A-Za-z0-9_-]{1,200}$/;
+-const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+ const MAX_TITLE_CHARS = 1000;
+ const MAX_BODY_CHARS = 50000;
+ 
+ const SELECTORS = {
+-    addButton: '[data-testid="add-publication-button"]',
+-    articleChoice: '[role="button"][aria-label="Написать статью"]',
+-    postChoice: '[role="button"][aria-label="Написать пост"]',
+     titleEditor: '[contenteditable="true"][role="textbox"]:has(h1[data-block="true"])',
+     bodyEditor: '[contenteditable="true"][role="textbox"]:has(.zen-editor-block)',
+     fallbackEditor: '[contenteditable="true"][role="textbox"]',
+@@ -34,8 +33,6 @@ const SELECTORS = {
+     confirmPublish: '[data-testid="publish-btn"]',
+ } as const;
+ 
+-const ARTICLE_CHOICE_RE = /написать статью|статья|write article/i;
+-const POST_CHOICE_RE = /написать пост|пост|создать пост|write post/i;
+ const PUBLISH_BUTTON_RE = /^опубликовать$|^publish$/i;
+ 
+ function studioUrlFromAccountId(accountId: string): {accountId: string; url: string} {
+@@ -69,52 +66,7 @@ async function detectLoginRequired(page: Page): Promise<boolean> {
+ 
+ async function detectChallengeRequired(page: Page): Promise<boolean> {
+     if (/showcaptcha|\/challenge/i.test(page.url())) return true;
+-    const body = await page.locator('body').first().innerText().catch(() => '');
+-    return /я не робот|подтвердите, что запросы отправляли вы|вы не робот|verify (?:that )?you(?:'|’)re human|captcha/i.test(body);
+-}
+-
+-async function downloadBoundedDzenImage(imageUrl: string, tmpDir: string, signal: AbortSignal): Promise<string> {
+-    let parsed: URL;
+-    try {
+-        parsed = new URL(imageUrl);
+-    } catch {
+-        throw Error('RPD_IMAGE_URL');
+-    }
+-    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port) {
+-        throw Error('RPD_IMAGE_URL');
+-    }
+-    const response = await fetch(parsed, {signal, redirect: 'error'});
+-    if (!response.ok || !response.body) throw Error('RPD_IMAGE_FETCH');
+-    const declared = Number(response.headers.get('content-length') ?? '0');
+-    if (!Number.isFinite(declared) || declared > MAX_IMAGE_BYTES) throw Error('RPD_IMAGE_SIZE');
+-
+-    const reader = response.body.getReader();
+-    const parts: Uint8Array[] = [];
+-    let total = 0;
+-    try {
+-        while (true) {
+-            if (signal.aborted) throw Error('RPD_CANCELLED');
+-            const part = await reader.read();
+-            if (part.done) break;
+-            total += part.value.byteLength;
+-            if (total > MAX_IMAGE_BYTES) throw Error('RPD_IMAGE_SIZE');
+-            parts.push(part.value);
+-        }
+-    } finally {
+-        try {
+-            await reader.cancel();
+-        } finally {
+-            reader.releaseLock();
+-        }
+-    }
+-    if (total === 0) throw Error('RPD_IMAGE_SIZE');
+-    const buf = Buffer.concat(parts, total);
+-    const ct = (response.headers.get('content-type') ?? '').toLowerCase();
+-    const ext = ct.includes('png') ? '.png' : ct.includes('webp') ? '.webp' : '.jpg';
+-    mkdirSync(tmpDir, {recursive: true, mode: 0o700});
+-    const tempPath = join(tmpDir, `dzen-img-${randomBytes(8).toString('hex')}${ext}`);
+-    writeFileSync(tempPath, buf, {mode: 0o600});
+-    return tempPath;
++    return page.locator('iframe[src*="captcha"], input[name="captcha"], form[action*="captcha"]').first().isVisible();
+ }
+ 
+ export class DzenBrowserDeliveryAdapter implements DeliveryAdapter {
+@@ -132,6 +84,7 @@ export class DzenBrowserDeliveryAdapter implements DeliveryAdapter {
+             headless: true,
+             viewport: {width: 1280, height: 900},
+             chromiumSandbox: true,
++            serviceWorkers: 'block',
+             args: ['--disable-dev-shm-usage', '--disable-gpu', '--disable-extensions', '--password-store=basic'],
+         });
+         return this.context;
+@@ -154,13 +107,17 @@ export class DzenBrowserDeliveryAdapter implements DeliveryAdapter {
+ 
+     async publish(
+         packet: DeliveryPackage,
+-        hooks: {beforeMutation(): Promise<void>; beforeSubmit(observation?: SubmitObservation): Promise<void>},
++        hooks: {beforeMutation(): Promise<void>; beforeSubmit(observation?: SubmitObservation): Promise<void>;observeDraft?(observation:SubmitObservation):Promise<void>;phase?(phase:DeliveryPhase):void},
+         signal: AbortSignal,
+     ): Promise<DeliveryReceipt> {
++        if(packet.operation!=='deliver_verified')throw Error('RPD_DZEN_VERIFICATION_PROTOCOL_REQUIRED');
+         const {accountId, url: studioUrl} = studioUrlFromAccountId(packet.binding.accountId);
++        const fence=new DzenWriteFence(accountId);
+         const placement = packet.payload.placement === 'post' || packet.payload.placement === 'feed'
+             ? 'post'
+             : 'article';
++        if(placement==='post')throw Error('RPD_DZEN_FORMAT_NOT_VERIFIED');
++        const observeDraft=hooks.observeDraft;if(!observeDraft)throw Error('RPD_DZEN_DRAFT_RETENTION_REQUIRED');
+         const title = typeof packet.payload.title === 'string' ? packet.payload.title.trim() : '';
+         const rawBody = typeof packet.payload.body === 'string'
+             ? packet.payload.body
+@@ -171,6 +128,8 @@ export class DzenBrowserDeliveryAdapter implements DeliveryAdapter {
+         const imageUrl = typeof packet.payload.imageUrl === 'string' && packet.payload.imageUrl.trim()
+             ? packet.payload.imageUrl.trim()
+             : undefined;
++        const imageSha256=typeof packet.payload.imageSha256==='string'?packet.payload.imageSha256:undefined;
++        if(imageUrl&&(!imageSha256||!/^[a-f0-9]{64}$/.test(imageSha256)))throw Error('RPD_DZEN_IMAGE_HASH_REQUIRED');
+ 
+         if (placement === 'article' && (!title || title.length > MAX_TITLE_CHARS)) {
+             throw Error('RPD_DZEN_TITLE');
+@@ -182,47 +141,30 @@ export class DzenBrowserDeliveryAdapter implements DeliveryAdapter {
+         let tempImagePath: string | undefined;
+         try {
+             if (imageUrl) {
+-                tempImagePath = await downloadBoundedDzenImage(imageUrl, join(this.profileDir, '.rpd-tmp'), signal);
++                hooks.phase?.('media_download');
++                tempImagePath = await downloadBoundedDzenImage(imageUrl, join(this.profileDir, '.rpd-tmp'), signal,imageSha256!);
+             }
+             if (signal.aborted) throw Error('RPD_CANCELLED');
+ 
++            hooks.phase?.('browser_launch');
+             const ctx = await this.launchContext();
+-            const page = ctx.pages()[0] ?? await ctx.newPage();
++            let page = ctx.pages()[0] ?? await ctx.newPage();const initialPages=new Set(ctx.pages());
++            await ctx.routeWebSocket('**/*',socket=>socket.close());
++            await ctx.route('**/*',route=>{const request=route.request();let actorPage:Page|undefined;try{actorPage=request.frame().page();}catch{actorPage=undefined;}
++                if(!['GET','HEAD','OPTIONS'].includes(request.method())&&(!actorPage||(actorPage!==page&&initialPages.has(actorPage))))return route.abort();
++                return fence.allows(request.method(),request.url(),extractObjectIdFromUrl(actorPage?.url()??page.url(),accountId),request.postData())?route.continue():route.abort();});
++            hooks.phase?.('session_check');
+             await page.goto(studioUrl, {waitUntil: 'domcontentloaded', timeout: 45000});
+             await page.waitForTimeout(1500);
+ 
+             if (await detectChallengeRequired(page)) throw Error('RPD_CHALLENGE_REQUIRED');
+             if (await detectLoginRequired(page)) throw Error('RPD_LOGIN_REQUIRED');
+ 
+-            await hooks.beforeMutation();
+-
+-            const addBtn = page.locator(SELECTORS.addButton).first();
+-            await addBtn.waitFor({state: 'visible', timeout: 15000});
+-            await addBtn.click();
++            hooks.phase?.('composer_open');
+ 
+-            if (placement === 'article') {
+-                const choice = page.locator(SELECTORS.articleChoice).first();
+-                if (await choice.isVisible().catch(() => false)) {
+-                    await choice.click();
+-                } else {
+-                    const fallbackChoice = page.getByRole('button', {name: ARTICLE_CHOICE_RE}).first();
+-                    await fallbackChoice.waitFor({state: 'visible', timeout: 10000});
+-                    await fallbackChoice.click();
+-                }
+-            } else {
+-                const choice = page.locator(SELECTORS.postChoice).first();
+-                if (await choice.isVisible().catch(() => false)) {
+-                    await choice.click();
+-                } else {
+-                    const fallbackChoice = page.getByRole('button', {name: POST_CHOICE_RE}).first();
+-                    await fallbackChoice.waitFor({state: 'visible', timeout: 10000});
+-                    await fallbackChoice.click();
+-                }
+-            }
+-
+-            await page.waitForURL(new RegExp(`/profile/editor/id/${accountId}/[A-Za-z0-9_-]+/edit`), {timeout: 20000});
+-            const objectId = extractObjectIdFromUrl(page.url(), accountId);
+-            if (!objectId) throw Error('RPD_OBSERVATION');
++            const entered=await openDzenEditor(ctx,page,accountId,()=>clickDzenArticleCreation(page,async()=>{await hooks.beforeMutation();fence.beginEditing();}),signal,()=>fence.deniedMutation);
++            page=entered.page;const objectId=entered.objectId;
++            await observeDraft({objectId,accountId,editorUrl:entered.editorUrl});
+ 
+             if (placement === 'article') {
+                 const titleBox = page.locator(SELECTORS.titleEditor).first();
+@@ -231,6 +173,7 @@ export class DzenBrowserDeliveryAdapter implements DeliveryAdapter {
+             }
+ 
+             const bodyBox = page.locator(SELECTORS.bodyEditor).first();
++            hooks.phase?.('caption_fill');
+             if (await bodyBox.isVisible().catch(() => false)) {
+                 await bodyBox.fill(body);
+             } else {
+@@ -241,51 +184,89 @@ export class DzenBrowserDeliveryAdapter implements DeliveryAdapter {
+             }
+ 
+             if (tempImagePath) {
++                hooks.phase?.('image_upload');
+                 const imgInput = page.locator(SELECTORS.imageInput).first();
+                 await imgInput.setInputFiles(tempImagePath);
+                 await page.waitForTimeout(3000);
+             }
+ 
+-            const openDialogBtn = page.locator(SELECTORS.openPublishDialog).first();
+-            if (await openDialogBtn.isVisible().catch(() => false)) {
+-                await openDialogBtn.click();
++            const imageSources=await page.locator(`${SELECTORS.bodyEditor} img, .zen-editor-block img`).evaluateAll(nodes=>nodes.map(node=>node instanceof HTMLImageElement?node.currentSrc||node.src:''));
++            const images=[...new Set(imageSources.flatMap(value=>{const id=dzenImageIdentity(value);return id?[id]:[];}))];
++            if(imageUrl&&images.length!==1)throw Error('RPD_DZEN_IMAGE_IDENTITY_UNCONFIRMED');
++            const imageIdentity=imageUrl?images[0]:undefined;
++            const nativeEditor=new URL(page.url()),editorUrl=nativeEditor.origin+nativeEditor.pathname;
++            if(!originalDzenEditorUrl(editorUrl,accountId,objectId))throw Error('RPD_OBSERVATION');
++            // Original object and uploaded native image identity are durable before the final click.
++            if(fence.deniedMutation)throw Error('RPD_DZEN_WRITE_FENCE_VIOLATION');
++            await hooks.beforeSubmit({objectId, accountId,editorUrl,...(imageIdentity?{imageIdentity}:{})});
++            fence.permitSubmit(objectId);
++            hooks.phase?.('submit_click');
++            const openDialogBtn=page.locator(SELECTORS.openPublishDialog).first();
++            if(await openDialogBtn.isVisible())await openDialogBtn.click();
++            for(let round=0;round<60&&fence.submitCount===0;round++){
++                if(signal.aborted)throw Error('RPD_CANCELLED');
++                if(fence.deniedMutation)throw Error('RPD_DZEN_WRITE_FENCE_VIOLATION');
++                const confirmBtn=page.locator(SELECTORS.confirmPublish).first();
++                const fallback=page.locator('[role="dialog"], [aria-modal="true"]').getByRole('button',{name:PUBLISH_BUTTON_RE});
++                if(await confirmBtn.isVisible()){await confirmBtn.click();break;}
++                if(await fallback.count()===1&&await fallback.isVisible()){await fallback.click();break;}
++                await page.waitForTimeout(250);
+             }
++            for(let round=0;round<20&&fence.submitCount===0;round++)await page.waitForTimeout(100);
++            if(fence.deniedMutation&&fence.submitCount===0)throw Error('RPD_DZEN_WRITE_FENCE_VIOLATION');
++            if(fence.submitCount!==1)throw Error('RPD_DZEN_SUBMIT_NOT_OBSERVED');
++            fence.observe();
+ 
+-            // Dzen requires an observed native objectId/accountId before submit permit.
+-            await hooks.beforeSubmit({objectId, accountId});
+-
+-            const confirmBtn = page.locator(SELECTORS.confirmPublish).first();
+-            if (await confirmBtn.isVisible().catch(() => false)) {
+-                await confirmBtn.click();
+-            } else {
+-                const fallbackPublish = page.getByRole('button', {name: PUBLISH_BUTTON_RE}).first();
+-                await fallbackPublish.waitFor({state: 'visible', timeout: 15000});
+-                await fallbackPublish.click();
+-            }
+-
+-            await page.waitForTimeout(2000);
+-            const receipt: DeliveryReceipt = {
++            hooks.phase?.('readback');
++            const verification=await readDzenPublishedObject(page,{accountId,objectId,placement,title,text:body,imageSha256,imageIdentity,originalEditorUrl:editorUrl},signal);
++            const receipt = {
+                 attemptId: packet.binding.attemptId,
+                 generation: packet.binding.generation,
+                 packageDigest: packet.binding.packageDigest,
+                 objectId,
+-                publicUrl: `${DZEN_ORIGIN}/a/${objectId}`,
+-                publishedAt: new Date().toISOString(),
++                publicUrl: verification.publicUrl,
++                publishedAt: verification.observedAt,
++                verification,
+             };
+-            return checkedReceipt(receipt, packet.binding);
++            return dzenReceiptCodec.decode(receipt, packet.binding);
++        } catch(error:unknown){
++            if(fence.deniedMutation&&fence.submitCount===0)throw Error('RPD_DZEN_WRITE_FENCE_VIOLATION');
++            throw error;
+         } finally {
+-            if (tempImagePath) {
+-                try { unlinkSync(tempImagePath); } catch { /* ignore temp cleanup failure */ }
+-            }
+-            await this.stop();
++            try{
++                if(tempImagePath){try{unlinkSync(tempImagePath);}catch(error:unknown){if(!(error instanceof Error&&'code' in error&&error.code==='ENOENT'))throw Error('RPD_TEMP_CLEANUP_FAILED');}}
++            }finally{await this.stop();}
+         }
+     }
+ 
++    async observePublication(payload:Record<string,unknown>,original:SubmitObservation,signal:AbortSignal):Promise<import('./dzen-native-verification').DzenNativeProof> {
++        const placement=payload.placement==='post'?'post':'article';
++        const expected={accountId:original.accountId,objectId:original.objectId,placement,
++            title:typeof payload.title==='string'?payload.title:'',text:typeof payload.text==='string'?payload.text:'',
++            imageSha256:typeof payload.imageSha256==='string'?payload.imageSha256:undefined,imageIdentity:original.imageIdentity,originalEditorUrl:original.editorUrl};
++        const ctx=await this.launchContext();
++        try{
++            const proof=await readDzenPublishedObject(ctx.pages()[0]??await ctx.newPage(),expected,signal);
++            return proof;
++        }finally{await this.stop();}
++    }
++
++    async inspectEditor(accountId:string,signal:AbortSignal){
++        const ctx=await this.launchContext();
++        try{return await inspectDzenEditor(ctx,ctx.pages()[0]??await ctx.newPage(),accountId,signal);}
++        finally{await this.stop();}
++    }
++
++    async inspectDraft(payload:Record<string,unknown>,original:SubmitObservation,signal:AbortSignal){
++        const ctx=await this.launchContext();
++        try{return await inspectRetainedDzenDraft(ctx,ctx.pages()[0]??await ctx.newPage(),payload,original,signal);}
++        finally{await this.stop();}
++    }
++
+     async stop(): Promise<void> {
+         const ctx = this.context;
+-        this.context = null;
+         if (ctx) {
+-            await ctx.close().catch(() => {});
++            try{await ctx.close();this.context=null;}catch{throw Error('RPD_CLEANUP_FAILED');}
+         }
+     }
+ }
+diff --git a/services/provider-delivery/src/dzen-continuation-journal.ts b/services/provider-delivery/src/dzen-continuation-journal.ts
+new file mode 100644
+index 00000000..01b3834f
+--- /dev/null
++++ b/services/provider-delivery/src/dzen-continuation-journal.ts
+@@ -0,0 +1,45 @@
++import {DatabaseSync} from 'node:sqlite';
++import {createHash} from 'node:crypto';
++import {z} from 'zod';
++import {bindingSchema,checkedObservation,type DeliveryBinding,type SubmitObservation} from './contract';
++import {dzenReceiptCodec} from './dzen-native-receipt';
++import {traceEventSchema,type DeliveryTraceEvent} from './delivery-trace';
++export const continuationAuthorizationSchema=z.object({protocol:z.literal('dzen-pre-submit-continuation/1'),authorizationId:z.number().int().positive(),actorId:z.string().regex(/^user:[1-9]\d*$/),acceptedPackageHash:z.string().regex(/^[a-f0-9]{64}$/),acceptPossibleBlankDraft:z.literal(true),originalTraceSha256:z.string().regex(/^[a-f0-9]{64}$/),issuedAt:z.iso.datetime(),expiresAt:z.iso.datetime()}).strict();
++const schema=z.object({binding:bindingSchema,authorization:continuationAuthorizationSchema,originalRecordSha256:z.string().regex(/^[a-f0-9]{64}$/),state:z.enum(['consumed','editing','submitted','uncertain','verified']),draftObservation:z.unknown().optional(),submitObservation:z.unknown().optional(),receipt:z.record(z.string(),z.unknown()).optional(),events:z.array(traceEventSchema).max(96)}).strict();
++export type ContinuationAuthorization=z.infer<typeof continuationAuthorizationSchema>;
++export const continuationDigest=(value:unknown):string=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
++/** Separate additive records in the existing FULL-durability database. Original custody and traces are never updated. */
++export class DzenContinuationJournal {
++    constructor(private db:DatabaseSync,private ensureOpen:()=>void){}
++    read(binding:DeliveryBinding){
++        this.ensureOpen();
++        if(!this.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='dzen_continuations'").get())return null;
++        const row=this.db.prepare('SELECT record FROM dzen_continuations WHERE attempt=?').get(binding.attemptId);if(!row)return null;
++        const record=schema.parse(JSON.parse(typeof row.record==='string'?row.record:'null'));
++        if(JSON.stringify(record.binding)!==JSON.stringify(binding))throw Error('RPD_BINDING_CONFLICT');
++        if((record.state==='verified')!==Boolean(record.receipt)||record.events.some(e=>e.projectId!==binding.projectId||e.taskId!==binding.taskId||e.attemptId!==binding.attemptId||e.provider!=='dzen'))throw Error('RPD_STORAGE');
++        if(record.draftObservation)checkedObservation(record.draftObservation,binding);
++        if(record.submitObservation){const seen=checkedObservation(record.submitObservation,binding);const draft=checkedObservation(record.draftObservation,binding);if(seen?.objectId!==draft?.objectId||seen?.editorUrl!==draft?.editorUrl)throw Error('RPD_STORAGE');}
++        if(record.receipt){const receipt=dzenReceiptCodec.decode(record.receipt,binding);const seen=checkedObservation(record.submitObservation,binding);if(!seen||receipt.objectId!==seen.objectId||!('verification' in receipt))throw Error('RPD_STORAGE');}
++        return record;
++    }
++    consume(binding:DeliveryBinding,authorization:ContinuationAuthorization,original:unknown):void {
++        this.ensureOpen();if(binding.provider!=='dzen')throw Error('RPD_SCOPE');
++        this.db.exec('CREATE TABLE IF NOT EXISTS dzen_continuations (attempt INTEGER PRIMARY KEY, authorization INTEGER NOT NULL UNIQUE, record TEXT NOT NULL)');
++        if(this.read(binding))throw Error('RPD_RECOVERY');
++        const record=schema.parse({binding,authorization,originalRecordSha256:continuationDigest(original),state:'consumed',events:[]});
++        this.db.prepare('INSERT INTO dzen_continuations VALUES(?,?,?)').run(binding.attemptId,authorization.authorizationId,JSON.stringify(record));
++    }
++    editing(binding:DeliveryBinding):void {const record=this.required(binding);if(record.state!=='consumed')throw Error('RPD_RECOVERY');this.write({...record,state:'editing'});}
++    draft(binding:DeliveryBinding,value:SubmitObservation):void {const record=this.required(binding);if(record.state!=='editing'||record.draftObservation)throw Error('RPD_RECOVERY');this.write({...record,draftObservation:checkedObservation(value,binding)});}
++    submit(binding:DeliveryBinding,value:SubmitObservation|undefined):void {
++        const record=this.required(binding),draft=checkedObservation(record.draftObservation,binding),seen=checkedObservation(value,binding);
++        if(record.state!=='editing'||!draft||!seen||draft.objectId!==seen.objectId||draft.editorUrl!==seen.editorUrl)throw Error('RPD_RECOVERY');
++        this.write({...record,state:'submitted',submitObservation:seen});
++    }
++    uncertain(binding:DeliveryBinding):void {const record=this.required(binding);if(record.state!=='verified')this.write({...record,state:'uncertain'});}
++    receipt(binding:DeliveryBinding,value:unknown):void {const record=this.required(binding),receipt=dzenReceiptCodec.decode(value,binding);const seen=checkedObservation(record.submitObservation,binding);if(!seen||seen.objectId!==receipt.objectId||!('verification' in receipt)||!['submitted','uncertain','verified'].includes(record.state))throw Error('RPD_RECOVERY');if(record.receipt&&JSON.stringify(record.receipt)!==JSON.stringify(receipt))throw Error('RPD_RECEIPT_CONFLICT');this.write({...record,state:'verified',receipt});}
++    trace(binding:DeliveryBinding,value:DeliveryTraceEvent):void {const record=this.required(binding);this.write({...record,events:[...record.events,traceEventSchema.parse(value)]});}
++    private required(binding:DeliveryBinding){const record=this.read(binding);if(!record)throw Error('RPD_RECOVERY');return record;}
++    private write(value:z.infer<typeof schema>):void {this.ensureOpen();const record=schema.parse(value);this.db.prepare('UPDATE dzen_continuations SET record=? WHERE attempt=?').run(JSON.stringify(record),record.binding.attemptId);}
++}
+diff --git a/services/provider-delivery/src/dzen-continuation.ts b/services/provider-delivery/src/dzen-continuation.ts
+new file mode 100644
+index 00000000..626d19a5
+--- /dev/null
++++ b/services/provider-delivery/src/dzen-continuation.ts
+@@ -0,0 +1,41 @@
++import type {DeliveryAdapter} from './runner';
++import type {DeliveryJournal} from './journal';
++import {decodePackage,type DeliveryPackage} from './contract';
++import {DeliveryTrace,deliveryTraceId} from './delivery-trace';
++import {continuationAuthorizationSchema,continuationDigest} from './dzen-continuation-journal';
++interface Options {journal:DeliveryJournal;adapter:DeliveryAdapter;withBrowser<T>(action:()=>Promise<T>):Promise<T>}
++/** An explicitly admitted reconciliation transition; never invokes ordinary runner/deliver or rewrites original custody. */
++export async function continueDzenPublication(options:Options,packet:DeliveryPackage,rawAuthorization:unknown){
++    const {journal,adapter}=options,binding=packet.binding;
++    decodePackage(JSON.stringify(packet),{projectId:binding.projectId,provider:binding.provider,accountId:binding.accountId,installationId:binding.installationId},Date.now());
++    const ordered=Object.fromEntries(Object.keys(packet.payload).sort().map(key=>[key,packet.payload[key]]));
++    if(continuationDigest(ordered)!==binding.packageDigest)throw Error('RPD_BINDING_CONFLICT');
++    if(binding.provider!=='dzen'||packet.operation!=='deliver_verified'||journal.quarantined())throw Error('RPD_RECOVERY');
++    const authorization=continuationAuthorizationSchema.parse(rawAuthorization),now=Date.now();
++    if(Date.parse(authorization.issuedAt)>now+5000||Date.parse(authorization.expiresAt)<=now||Date.parse(authorization.expiresAt)-Date.parse(authorization.issuedAt)>900000)throw Error('RPD_RECOVERY');
++    const original=journal.read(binding),trace=journal.readTrace(binding.taskId,deliveryTraceId(binding)),events=trace?.events,last=events?.at(-1);
++    if(!original||original.state!=='uncertain'||original.receipt||original.submitObservation||original.draftObservation||!events?.length||!last||last.event!=='completed'||!['RPD_UI_TIMEOUT','RPD_DZEN_EDITOR_NOT_OPENED','RPD_DZEN_WRITE_FENCE_VIOLATION'].includes(last.code)
++        ||events.some(e=>e.attemptId!==binding.attemptId||e.submitIntent||e.truncated||e.cleanupFailed||e.telemetryFailed||['caption_fill','image_upload','publish_control'].includes(e.phase))
++        ||continuationDigest(events)!==authorization.originalTraceSha256)throw Error('RPD_RECOVERY');
++    return options.withBrowser(async()=>{
++        const store=journal.continuations();store.consume(binding,authorization,original);
++        const controller=new AbortController(),deadline=Math.min(Date.parse(packet.expiresAt),Date.parse(authorization.expiresAt),Date.now()+165000);
++        const timer=setTimeout(()=>controller.abort(),Math.max(0,deadline-Date.now()));
++        const traceLog=new DeliveryTrace(binding,deadline,event=>store.trace(binding,event),Date.now);
++        const live=()=>{if(controller.signal.aborted||Date.now()>=deadline||journal.quarantined())throw Error('RPD_DEADLINE');};
++        let pending:Promise<unknown>|undefined;
++        try{
++            traceLog.phase('admission');
++            pending=adapter.publish(packet,{phase:phase=>{live();traceLog.phase(phase);},beforeMutation:async()=>{live();store.editing(binding);traceLog.intent('mutation_intent');},observeDraft:async value=>{live();store.draft(binding,value);},beforeSubmit:async value=>{live();store.submit(binding,value);traceLog.intent('submit_intent');}},controller.signal);
++            const abort=new Promise<never>((_resolve,reject)=>controller.signal.addEventListener('abort',()=>reject(Error('RPD_DEADLINE')),{once:true}));
++            const receipt=await Promise.race([pending,abort]);live();store.receipt(binding,receipt);return store.read(binding)!.receipt!;
++        }catch(error:unknown){controller.abort();store.uncertain(binding);traceLog.fail(error);throw error;
++        }finally{
++            clearTimeout(timer);controller.abort();
++            let stopTimer:ReturnType<typeof setTimeout>|undefined;
++            try{await Promise.race([adapter.stop(),new Promise<never>((_resolve,reject)=>{stopTimer=setTimeout(()=>reject(Error('RPD_CLEANUP_FAILED')),10000);})]);}
++            catch{journal.quarantine();traceLog.cleanupFailure();throw Error('RPD_CLEANUP_FAILED');}
++            finally{clearTimeout(stopTimer);traceLog.finish()}
++        }
++    });
++}
+diff --git a/services/provider-delivery/src/dzen-editor-inspection.ts b/services/provider-delivery/src/dzen-editor-inspection.ts
+new file mode 100644
+index 00000000..238fb2f7
+--- /dev/null
++++ b/services/provider-delivery/src/dzen-editor-inspection.ts
+@@ -0,0 +1,90 @@
++import {dzenPublisherBinding} from './dzen-request-binding';
++export {dzenPublisherBinding} from './dzen-request-binding';
++import type {BrowserContext,Page,Request,Response} from 'playwright';
++import {z} from 'zod';
++const pathWords=new Set(['editor-api','v1','v2','v3','v4','profile','editor','id','publisher','publishers','publication','publications','article','articles','post','posts','create','new','edit','draft','drafts','publish','save','add-image','status','client-error-proxy','add-publication','create-publication','create-article','new-publication','new-article','create-draft',':account',':object',':other']);
++const methodSchema=z.enum(['GET','HEAD','POST','PUT','PATCH','DELETE','OPTIONS','OTHER']);
++const requestSchema=z.object({method:methodSchema,pathTemplate:z.string().max(256).refine(p=>p.startsWith('/')&&p.slice(1).split('/').every(s=>pathWords.has(s))).nullable(),target:z.enum(['same_page','popup','unattributed']),resourceKind:z.enum(['script','stylesheet','font','document','xhr','fetch','other']).optional(),blocked:z.boolean().optional(),publisherBinding:z.enum(['matched','mismatched','not_present','unreadable']).optional(),httpStatus:z.number().int().min(100).max(599).optional(),requestFailed:z.boolean().optional()}).strict();
++/** Only fixed protocol words survive; no query/header/body or raw opaque path segment is returned. */
++export function redactedDzenRequestPath(value:string,accountId:string):string|null {
++    const u=new URL(value);if(u.origin!=='https://dzen.ru'||!/^\/(?:editor-api\/|profile\/editor\/id\/)/.test(u.pathname))return null;
++    const parts=u.pathname.split('/').filter(Boolean);if(parts.length>16)return null;
++    return '/'+parts.map(s=>s===accountId?':account':/^[a-f0-9]{24}$/i.test(s)?':object':pathWords.has(s)?s:':other').join('/');
++}
++/** Lazy UI code may load; navigation, API reads/writes and non-static resources never leave the probe. */
++export function dzenProbeAssetAllowed(request:Pick<Request,'method'|'url'|'resourceType'>):boolean {
++    const u=new URL(request.url());return request.method()==='GET'&&u.protocol==='https:'&&!u.username&&!u.password&&!u.port
++        &&['dzen.ru','dzeninfra.ru','yastatic.net','yandex.net'].some(h=>u.hostname===h||u.hostname.endsWith('.'+h))
++        &&['script','stylesheet','font'].includes(request.resourceType())&&/\.(?:m?js|css|woff2?)$/.test(u.pathname)
++        &&!/^\/(?:editor-api|api|profile)(?:\/|$)/.test(u.pathname);
++}
++export const dzenEditorInspectionSchema=z.object({protocol:z.literal('dzen-editor-inspection/1'),accountMatched:z.literal(true),
++    articleChoices:z.number().int().min(0).max(8),articleTarget:z.enum(['blank','same','unspecified','ambiguous']),
++    articleHrefPath:z.string().regex(/^\/profile\/editor\/id\/[\w-]+\/[\w/-]*$/).max(512).nullable(),blockedWrites:z.number().int().min(0).max(1000),
++    creationProbe:z.enum(['offline','static_assets_only']).optional(),popupCount:z.number().int().min(0).max(8).optional(),
++    creationRequestKinds:z.array(z.enum(['editor_navigation','legacy_create','other_editor_api','other_native','external'])).max(8).optional(),
++    creationRequests:z.array(requestSchema).max(8).optional(),probeTruncated:z.boolean().optional()}).strict();
++/** Inspect local navigation with only bounded static-asset reads admitted. No provider API/create/fill/Submit request is continued. */
++export async function inspectDzenEditor(context:BrowserContext,page:Page,accountId:string,signal:AbortSignal){
++    if(!/^[\w-]{1,200}$/.test(accountId)||signal.aborted)throw Error('RPD_CANCELLED');
++    let blockedWrites=0;
++    await context.routeWebSocket('**/*',socket=>socket.close());
++    await context.route('**/*',route=>{
++        const request=route.request(),u=new URL(request.url());
++        const read=['GET','HEAD','OPTIONS'].includes(request.method());if(!read)blockedWrites=Math.min(1000,blockedWrites+1);
++        const allowed=read&&!signal.aborted&&u.protocol==='https:'&&!u.username&&!u.password&&!u.port
++            &&['dzen.ru','dzeninfra.ru','yastatic.net','yandex.net'].some(h=>u.hostname===h||u.hostname.endsWith('.'+h))
++            &&!/(?:^|\/)(?:seen-until|mark-read|mark-viewed|delete|remove|subscribe|unsubscribe|like|dislike|update)(?:\/|$)/i.test(u.pathname);
++        return allowed?route.continue():route.abort();
++    });
++    const path=`/profile/editor/id/${accountId}/publications`;
++    await page.goto('https://dzen.ru'+path,{waitUntil:'domcontentloaded',timeout:25000});
++    const current=new URL(page.url());
++    if(/captcha|challenge/i.test(current.pathname))throw Error('RPD_CHALLENGE_REQUIRED');
++    if(current.origin!=='https://dzen.ru'||current.pathname.replace(/\/$/,'')!==path)throw Error('RPD_LOGIN_REQUIRED');
++    const add=page.locator('[data-testid="add-publication-button"]').first();
++    await add.waitFor({state:'visible',timeout:10000});await add.click({timeout:5000});
++    const seen=await page.evaluate(account=>{
++        const choices=Array.from(document.querySelectorAll<HTMLElement>('[role="button"],a,button')).filter(node=>{
++            const label=node.getAttribute('aria-label')||node.innerText||'';
++            return /^(?:Написать статью|Write article)$/i.test(label.trim())&&node.getBoundingClientRect().width>0;
++        });
++        const anchors=choices.map(node=>node.closest('a')||node.querySelector('a'));
++        const targets=anchors.map(a=>a?.getAttribute('target')??'');
++        let href:string|null=null;
++        if(anchors.length===1&&anchors[0]){try{const u=new URL(anchors[0].href);if(u.origin==='https://dzen.ru'&&u.pathname.startsWith(`/profile/editor/id/${account}/`))href=u.pathname;}catch{href=null;}}
++        const target=choices.length>1?'ambiguous':targets[0]==='_blank'?'blank':['_self','_parent','_top'].includes(targets[0]??'')?'same':'unspecified';
++        return{articleChoices:Math.min(8,choices.length),articleTarget:target,articleHrefPath:href};
++    },accountId);
++    if(signal.aborted)throw Error('RPD_CANCELLED');
++    let popupCount=0,probeTruncated=false;const requests=new Map<string,z.infer<typeof requestSchema>>(),requestKeys=new WeakMap<Request,string>();
++    const kinds=new Set<'editor_navigation'|'legacy_create'|'other_editor_api'|'other_native'|'external'>();
++    const newPage=():void=>{popupCount=Math.min(8,popupCount+1);};
++    const requested=(request:Request):void=>{
++        const u=new URL(request.url());
++        const kind=u.origin!=='https://dzen.ru'?'external':u.pathname.startsWith(`/profile/editor/id/${accountId}/`)?'editor_navigation'
++            :u.pathname===`/editor-api/v2/publisher/${accountId}/publication`?'legacy_create':u.pathname.startsWith('/editor-api/')?'other_editor_api':'other_native';
++        kinds.add(kind);
++        const method=methodSchema.safeParse(request.method());let target:'same_page'|'popup'|'unattributed'='unattributed';
++        try{target=request.frame().page()===page?'same_page':'popup';}catch{target='unattributed';}
++        const resource=request.resourceType(),resourceKind=['script','stylesheet','font','document','xhr','fetch'].includes(resource)?resource:'other';
++        const publisherBinding=request.method()==='POST'&&u.origin==='https://dzen.ru'&&u.pathname.startsWith('/editor-api/')&&!u.pathname.endsWith('/client-error-proxy')?dzenPublisherBinding(request.postData(),accountId):'not_present';
++        const record=requestSchema.parse({method:method.success?method.data:'OTHER',pathTemplate:redactedDzenRequestPath(request.url(),accountId),target,resourceKind,blocked:!dzenProbeAssetAllowed(request),publisherBinding});
++        const key=JSON.stringify(record);if(!requests.has(key)){if(requests.size<8)requests.set(key,record);else probeTruncated=true;}
++        if(requests.has(key))requestKeys.set(request,key);
++    };
++    const responded=(response:Response):void=>{const key=requestKeys.get(response.request()),record=key?requests.get(key):undefined,status=response.status();if(key&&record&&status>=100&&status<=599)requests.set(key,{...record,httpStatus:status});};
++    const failed=(request:Request):void=>{const key=requestKeys.get(request),record=key?requests.get(key):undefined;if(key&&record)requests.set(key,{...record,requestFailed:true});};
++    // Load only lazy static UI assets; every API request and editor navigation remains blocked, including GETs.
++    await context.route('**/*',route=>dzenProbeAssetAllowed(route.request())?route.continue():route.abort());
++    context.on('page',newPage);context.on('request',requested);context.on('response',responded);context.on('requestfailed',failed);
++    try{
++        if(seen.articleChoices===1){
++            await page.getByRole('button',{name:/^Написать статью$|^Write article$/i}).or(page.getByRole('link',{name:/^Написать статью$|^Write article$/i})).first().click({timeout:3000,noWaitAfter:true});
++            await page.waitForTimeout(3000);
++        }
++    }finally{context.off('page',newPage);context.off('request',requested);context.off('response',responded);context.off('requestfailed',failed);}
++    if(signal.aborted)throw Error('RPD_CANCELLED');
++    const articleTarget=popupCount>1?'ambiguous':popupCount===1?'blank':kinds.has('editor_navigation')?'same':seen.articleTarget;
++    return dzenEditorInspectionSchema.parse({protocol:'dzen-editor-inspection/1',accountMatched:true,...seen,articleTarget,blockedWrites,creationProbe:'static_assets_only',popupCount,creationRequestKinds:[...kinds],creationRequests:[...requests.values()],probeTruncated});
++}
+diff --git a/services/provider-delivery/src/dzen-editor-open.ts b/services/provider-delivery/src/dzen-editor-open.ts
+new file mode 100644
+index 00000000..7729a37b
+--- /dev/null
++++ b/services/provider-delivery/src/dzen-editor-open.ts
+@@ -0,0 +1,41 @@
++import type {BrowserContext,Page,Response} from 'playwright';
++import {dzenPublisherBinding} from './dzen-request-binding';
++function nativeEditor(page:Page,accountId:string):{page:Page;objectId:string;editorUrl:string}|null {
++    if(page.isClosed())return null;const u=new URL(page.url()),prefix=`/profile/editor/id/${accountId}/`;
++    if(u.origin!=='https://dzen.ru'||!u.pathname.startsWith(prefix))return null;
++    const parts=u.pathname.slice(prefix.length).split('/'),objectId=parts[0];
++    if(parts.length!==2||parts[1]!=='edit'||!/^[\w-]{1,200}$/.test(objectId)||['article','post','new','publications'].includes(objectId))return null;
++    return{page,objectId,editorUrl:u.origin+u.pathname};
++}
++function createFailure(status:number):string|null {
++    return status===401?'RPD_DZEN_CREATE_AUTH_REQUIRED':status===403?'RPD_DZEN_CREATE_FORBIDDEN':status===429?'RPD_DZEN_CREATE_RATE_LIMITED':status>=400?'RPD_DZEN_CREATE_HTTP_FAILED':null;
++}
++export async function clickDzenArticleCreation(page:Page,beforeMutation:()=>Promise<void>):Promise<void>{
++    const add=page.locator('[data-testid="add-publication-button"]').first();await add.waitFor({state:'visible',timeout:15000});
++    await beforeMutation();await add.click();
++    const choice=page.locator('[role="button"][aria-label="Написать статью"]').first();
++    if(await choice.isVisible())await choice.click();
++    else{const fallback=page.getByRole('button',{name:/написать статью|статья|write article/i}).first();await fallback.waitFor({state:'visible',timeout:10000});await fallback.click();}
++}
++/** Follow only this UI action's page/new popup after its bound Create response; never adopt an older editor tab. */
++export async function openDzenEditor(context:BrowserContext,page:Page,accountId:string,create:()=>Promise<void>,signal:AbortSignal,blocked:()=>boolean){
++    const existing=new Set(context.pages()),deadline=Date.now()+20000;let status:number|undefined;
++    const observed=(response:Response):void=>{
++        const request=response.request(),u=new URL(request.url());
++        if(request.method()!=='POST'||u.origin!=='https://dzen.ru')return;
++        if(u.pathname===`/editor-api/v2/publisher/${accountId}/publication`||(u.pathname==='/editor-api/v2/add-publication'&&dzenPublisherBinding(request.postData(),accountId)==='matched'))status=response.status();
++    };
++    context.on('response',observed);
++    try{
++        await create();
++        while(Date.now()<deadline&&!signal.aborted){
++            if(status!==undefined){const code=createFailure(status);if(code)throw Error(code);}
++            if(blocked())throw Error('RPD_DZEN_WRITE_FENCE_VIOLATION');
++            const candidates=context.pages().filter(p=>p===page||!existing.has(p)).flatMap(p=>{const value=nativeEditor(p,accountId);return value?[value]:[];});
++            if(candidates.length>1)throw Error('RPD_DZEN_EDITOR_AMBIGUOUS');
++            if(candidates.length===1&&status!==undefined&&status>=200&&status<400)return candidates[0];
++            await new Promise(resolve=>setTimeout(resolve,50));
++        }
++        throw Error(signal.aborted?'RPD_CANCELLED':'RPD_DZEN_EDITOR_NOT_OPENED');
++    }finally{context.off('response',observed);}
++}
+diff --git a/services/provider-delivery/src/dzen-media-download.ts b/services/provider-delivery/src/dzen-media-download.ts
+new file mode 100644
+index 00000000..7d769378
+--- /dev/null
++++ b/services/provider-delivery/src/dzen-media-download.ts
+@@ -0,0 +1,50 @@
++import {mkdirSync,writeFileSync} from 'node:fs';
++import {join} from 'node:path';
++import {randomBytes,createHash} from 'node:crypto';
++import {vkClipMediaOrigins} from './vk-media-download';
++const MAX_IMAGE_BYTES=10*1024*1024;
++export async function downloadBoundedDzenImage(imageUrl: string, tmpDir: string, signal: AbortSignal,expectedSha256:string): Promise<string> {
++    let parsed: URL;
++    try {
++        parsed = new URL(imageUrl);
++    } catch {
++        throw Error('RPD_IMAGE_URL');
++    }
++    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port || !vkClipMediaOrigins().includes(parsed.hostname.toLowerCase())) {
++        throw Error('RPD_IMAGE_URL');
++    }
++    const response = await fetch(parsed, {signal, redirect: 'error'});
++    if (!response.ok || !response.body) throw Error('RPD_IMAGE_FETCH');
++    const declared = Number(response.headers.get('content-length') ?? '0');
++    if (!Number.isFinite(declared) || declared > MAX_IMAGE_BYTES) throw Error('RPD_IMAGE_SIZE');
++
++    const reader = response.body.getReader();
++    const parts: Uint8Array[] = [];
++    let total = 0;
++    try {
++        while (true) {
++            if (signal.aborted) throw Error('RPD_CANCELLED');
++            const part = await reader.read();
++            if (part.done) break;
++            total += part.value.byteLength;
++            if (total > MAX_IMAGE_BYTES) throw Error('RPD_IMAGE_SIZE');
++            parts.push(part.value);
++        }
++    } finally {
++        try {
++            await reader.cancel();
++        } finally {
++            reader.releaseLock();
++        }
++    }
++    if (total === 0) throw Error('RPD_IMAGE_SIZE');
++    const buf = Buffer.concat(parts, total);
++    if(createHash('sha256').update(buf).digest('hex')!==expectedSha256)throw Error('RPD_DZEN_IMAGE_HASH_MISMATCH');
++    const ct = (response.headers.get('content-type') ?? '').toLowerCase();
++    const ext = ct.includes('png') ? '.png' : ct.includes('webp') ? '.webp' : '.jpg';
++    mkdirSync(tmpDir, {recursive: true, mode: 0o700});
++    const tempPath = join(tmpDir, `dzen-img-${randomBytes(8).toString('hex')}${ext}`);
++    writeFileSync(tempPath, buf, {mode: 0o600});
++    return tempPath;
++}
++
+diff --git a/services/provider-delivery/src/dzen-native-reader.ts b/services/provider-delivery/src/dzen-native-reader.ts
+new file mode 100644
+index 00000000..680f4d9b
+--- /dev/null
++++ b/services/provider-delivery/src/dzen-native-reader.ts
+@@ -0,0 +1,51 @@
++import type {Page} from 'playwright';
++import {dzenImageIdentity,verifyDzenObservation,type DzenExpectedPublication,type DzenNativeProof} from './dzen-native-verification';
++import {dzenPublicTarget} from './dzen-public-url';
++/** Read only the original object on the same adapter-owned page. No API/session injection or alternate browser. */
++export async function readDzenPublishedObject(page:Page,expected:DzenExpectedPublication,signal:AbortSignal):Promise<DzenNativeProof> {
++    const url=dzenPublicTarget(expected.objectId,expected.placement);
++    if(!/^[\w-]{1,200}$/.test(expected.objectId)||signal.aborted)throw Error('RPD_CANCELLED');
++    await page.route('**/*',route=>{
++        const request=route.request();const u=new URL(request.url());
++        const allowed=u.protocol==='https:'&&['GET','HEAD','OPTIONS'].includes(request.method())
++            &&!/(?:^|\/)(?:seen-until|mark-read|mark-viewed|delete|remove|subscribe|unsubscribe|like|dislike|update)(?:\/|$)/i.test(u.pathname)
++            &&['dzen.ru','dzeninfra.ru','yastatic.net','yandex.net'].some(h=>u.hostname===h||u.hostname.endsWith('.'+h));
++        return allowed?route.continue():route.abort();
++    });
++    {
++        await page.goto(url,{waitUntil:'domcontentloaded',timeout:25000});
++        try{
++            await page.waitForFunction(text=>{
++                const bodies=document.querySelectorAll<HTMLElement>('[class*="article-render__container"]');
++                const normalize=(value:string)=>value.normalize('NFC').replace(/\s+/gu,' ').trim();
++                return bodies.length===1&&bodies[0].getBoundingClientRect().width>0
++                    &&normalize(bodies[0].innerText)===normalize(text)&&Boolean(document.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.href);
++            },expected.text,{timeout:12000});
++            if(expected.imageIdentity){
++                const images=page.locator('[class*="article-render__container"] img, [class*="article-header"] img');
++                await images.evaluateAll((nodes,identity)=>{const image=nodes.find(node=>node instanceof HTMLImageElement&&[node.currentSrc,node.src,node.getAttribute('data-src')??''].some(src=>src.includes('/'+identity+'/')));if(image instanceof HTMLElement)image.scrollIntoView({block:'center'});},expected.imageIdentity);
++                await page.waitForFunction(identity=>Array.from(document.querySelectorAll<HTMLImageElement>('[class*="article-render__container"] img, [class*="article-header"] img'))
++                    .some(image=>image.complete&&image.naturalWidth>0&&(image.currentSrc||image.src).includes('/'+identity+'/')),expected.imageIdentity,{timeout:5000});
++            }
++        }catch(error:unknown){if(signal.aborted)throw Error('RPD_CANCELLED');if(error instanceof Error&&error.name==='TimeoutError')throw Error('RPD_DZEN_IDENTITY_UNCONFIRMED');throw error;}
++        if(signal.aborted)throw Error('RPD_CANCELLED');
++        const seen=await page.evaluate(()=>{
++            const bodies=Array.from(document.querySelectorAll<HTMLElement>('[class*="article-render__container"]'));
++            const headers=Array.from(document.querySelectorAll<HTMLElement>('[class*="article-header"]'));
++            const authorLinks=headers.flatMap(h=>Array.from(h.querySelectorAll<HTMLAnchorElement>('a[href]')).map(a=>a.href));
++            const authorMeta=document.querySelector<HTMLMetaElement>('meta[property="article:author"]')?.content;
++            const accountIds=[...authorLinks,...(authorMeta?[authorMeta]:[])].flatMap(href=>{
++                try{const u=new URL(href);if(u.origin!=='https://dzen.ru')return[];const id=u.pathname.match(/^\/id\/([\w-]+)\/?$/)?.[1];return id?[id]:[];}catch{return[];}
++            });
++            const images=[...bodies,...headers].flatMap(n=>Array.from(n.querySelectorAll<HTMLImageElement>('img')).filter(i=>i.complete&&i.naturalWidth>0).map(i=>i.currentSrc||i.src));
++            const bodyText=bodies[0]?.innerText??'';
++            return{url:location.href,canonical:document.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.href??null,
++                accountIds,title:document.querySelector('h1[class*="article-header__title"]')?.textContent?.trim()??'',
++                text:bodyText.slice(0,100001),truncated:bodyText.length>100000,bodyCount:bodies.length,images,
++                restricted:/showcaptcha|\/challenge/i.test(location.href)
++                    ||Array.from(document.querySelectorAll<HTMLElement>('iframe[src*="captcha"], input[name="captcha"], form[action*="captcha"]')).some(node=>node.getBoundingClientRect().width>0&&node.getBoundingClientRect().height>0)
++                    ||Array.from(document.querySelectorAll<HTMLElement>('[data-testid*="preview-banner"], [class*="preview-banner"], [role="alert"]')).some(node=>/предпросмотр|черновик|только вам|не опубликован|preview|draft/i.test(node.innerText))};
++        });
++        return verifyDzenObservation(expected,{...seen,mediaIdentities:seen.images.flatMap(value=>{const id=dzenImageIdentity(value);return id?[id]:[];})});
++    }
++}
+diff --git a/services/provider-delivery/src/dzen-native-receipt.ts b/services/provider-delivery/src/dzen-native-receipt.ts
+new file mode 100644
+index 00000000..cfd3e505
+--- /dev/null
++++ b/services/provider-delivery/src/dzen-native-receipt.ts
+@@ -0,0 +1,16 @@
++import {receiptSchema,checkedReceipt,type DeliveryReceipt,type ReceiptCodec} from './contract';
++import {dzenProofSchema} from './dzen-native-verification';
++const schema=receiptSchema.extend({verification:dzenProofSchema.optional()}).strict();
++/** Retain legacy custody records for audit; only new native proof can be accepted by Planner as verified. */
++export const dzenReceiptCodec:ReceiptCodec<DeliveryReceipt>={id:'rpd-dzen-browser-v1',decode(raw,binding){
++    const {verification,...base}=schema.parse(raw);
++    if(!verification&&base.publicUrl===`https://dzen.ru/a/${base.objectId}`){
++        if(base.attemptId!==binding.attemptId||base.generation!==binding.generation||base.packageDigest!==binding.packageDigest)throw Error('RPD_RECEIPT');
++        return base;
++    }
++    const receipt=checkedReceipt(base,binding);
++    if(!verification)return receipt;
++    if(verification.accountId!==binding.accountId||verification.objectId!==receipt.objectId||verification.publicUrl!==receipt.publicUrl
++        ||verification.observedAt!==receipt.publishedAt)throw Error('RPD_RECEIPT');
++    return{...receipt,verification};
++}};
+diff --git a/services/provider-delivery/src/dzen-native-verification.ts b/services/provider-delivery/src/dzen-native-verification.ts
+new file mode 100644
+index 00000000..8b979664
+--- /dev/null
++++ b/services/provider-delivery/src/dzen-native-verification.ts
+@@ -0,0 +1,35 @@
++import {createHash} from 'node:crypto';
++import {z} from 'zod';
++import {dzenPublicTarget,originalDzenEditorUrl,observedDzenCanonicalUrl} from './dzen-public-url';
++const sha=z.string().regex(/^[a-f0-9]{64}$/);
++export const dzenProofSchema=z.object({protocol:z.literal('dzen-native-publication/1'),accountId:z.string().min(1).max(200),
++    objectId:z.string().regex(/^[\w-]{1,200}$/),publicUrl:z.string().url(),titleSha256:sha,bodySha256:sha,
++    mediaSha256:sha.nullable(),observedAt:z.iso.datetime(),timestampBasis:z.literal('confirmation_time'),accountBasis:z.enum(['native_public_author','retained_original_editor'])}).strict();
++export type DzenNativeProof=z.infer<typeof dzenProofSchema>;
++export interface DzenExpectedPublication {accountId:string;objectId:string;placement:string;title:string;text:string;imageSha256?:string;imageIdentity?:string;originalEditorUrl?:string}
++export interface DzenNativeObservation {url:string;canonical:string|null;accountIds:string[];title:string;text:string;bodyCount:number;mediaIdentities:string[];restricted:boolean;truncated?:boolean}
++export function normalizedDzenText(value:string):string {
++    return value.normalize('NFC').replace(/\s+/gu,' ').trim();
++}
++export function dzenTextHash(value:string):string {return createHash('sha256').update(normalizedDzenText(value)).digest('hex');}
++export function dzenImageIdentity(value:string):string|null {
++    try{const u=new URL(value);if(u.protocol!=='https:'||u.username||u.password||u.port)return null;
++        if(!/(?:^|\.)(?:mds\.yandex\.net|dzeninfra\.ru)$/.test(u.hostname))return null;
++        return u.pathname.match(/\/(get-zen_(?:doc|doc2|doc3|doc4))\/([^/]+)\/([^/]+)/)?.slice(1).join('/')??null;
++    }catch{return null;}
++}
++/** An editor object, draft, caption-only match or arbitrary URL can never produce this proof. */
++export function verifyDzenObservation(expected:DzenExpectedPublication,seen:DzenNativeObservation):DzenNativeProof {
++    const target=dzenPublicTarget(expected.objectId,expected.placement),publicUrl=observedDzenCanonicalUrl(seen.canonical);
++    const accounts=[...new Set(seen.accountIds)];
++    const publicAuthor=accounts.length===1&&accounts[0]===expected.accountId;
++    const originalAccount=accounts.length===0&&originalDzenEditorUrl(expected.originalEditorUrl,expected.accountId,expected.objectId);
++    if(seen.restricted||seen.truncated||observedDzenCanonicalUrl(seen.url)!==target||publicUrl!==target||seen.bodyCount!==1
++        ||(!publicAuthor&&!originalAccount)
++        ||(expected.placement!=='post'&&dzenTextHash(seen.title)!==dzenTextHash(expected.title))
++        ||dzenTextHash(seen.text)!==dzenTextHash(expected.text)
++        ||(expected.imageSha256&&(!expected.imageIdentity||!seen.mediaIdentities.includes(expected.imageIdentity))))throw Error('RPD_DZEN_IDENTITY_UNCONFIRMED');
++    return dzenProofSchema.parse({protocol:'dzen-native-publication/1',accountId:expected.accountId,objectId:expected.objectId,publicUrl,
++        titleSha256:dzenTextHash(expected.title),bodySha256:dzenTextHash(expected.text),mediaSha256:expected.imageSha256??null,
++        observedAt:new Date().toISOString(),timestampBasis:'confirmation_time',accountBasis:publicAuthor?'native_public_author':'retained_original_editor'});
++}
+diff --git a/services/provider-delivery/src/dzen-public-url.ts b/services/provider-delivery/src/dzen-public-url.ts
+new file mode 100644
+index 00000000..d94e468e
+--- /dev/null
++++ b/services/provider-delivery/src/dzen-public-url.ts
+@@ -0,0 +1,14 @@
++/** Native Dzen /a and /b routes encode the original 12-byte editor ID (existing comments protocol). A target is never proof. */
++export function dzenPublicTarget(objectId:string,placement:string):string {
++    if(!/^[\w-]{1,200}$/.test(objectId))throw Error('RPD_OBSERVATION');
++    const slug=/^[a-f0-9]{24}$/i.test(objectId)?Buffer.from(objectId,'hex').toString('base64url'):objectId;
++    return `https://dzen.ru/${placement==='post'?'b':'a'}/${slug}`;
++}
++export function originalDzenEditorUrl(value:string|undefined,accountId:string,objectId:string):boolean {
++    return value===`https://dzen.ru/profile/editor/id/${accountId}/${objectId}/edit`;
++}
++export function observedDzenCanonicalUrl(value:string|null):string|null {
++    try{if(!value)return null;const u=new URL(value);if(u.protocol!=='https:'||u.username||u.password||u.port||!['dzen.ru','www.dzen.ru'].includes(u.hostname)||!/^\/[ab]\/[\w-]{1,200}\/?$/.test(u.pathname))return null;
++        return `https://dzen.ru${u.pathname.replace(/\/$/,'')}`;
++    }catch{return null;}
++}
+diff --git a/services/provider-delivery/src/dzen-request-binding.ts b/services/provider-delivery/src/dzen-request-binding.ts
+new file mode 100644
+index 00000000..dfa4289d
+--- /dev/null
++++ b/services/provider-delivery/src/dzen-request-binding.ts
+@@ -0,0 +1,7 @@
++/** Compare only recognized native publisher binding; never return or retain the body. */
++export function dzenPublisherBinding(body:string|null,accountId:string):'matched'|'mismatched'|'not_present'|'unreadable'{
++    if(body===null)return'not_present';if(body.length>65536)return'unreadable';
++    let value:unknown;try{value=JSON.parse(body);}catch{return'unreadable';}
++    if(!value||typeof value!=='object'||Array.isArray(value))return'unreadable';
++    if(!('publisherId' in value))return'not_present';return value.publisherId===accountId?'matched':'mismatched';
++}
+diff --git a/services/provider-delivery/src/dzen-retained-draft.ts b/services/provider-delivery/src/dzen-retained-draft.ts
+new file mode 100644
+index 00000000..2b9187a9
+--- /dev/null
++++ b/services/provider-delivery/src/dzen-retained-draft.ts
+@@ -0,0 +1,35 @@
++import {z} from 'zod';
++import type {BrowserContext,Page} from 'playwright';
++import type {SubmitObservation} from './contract';
++import {originalDzenEditorUrl} from './dzen-public-url';
++import {DzenWriteFence} from './dzen-write-fence';
++import {dzenTextHash} from './dzen-native-verification';
++export const retainedDraftSchema=z.object({protocol:z.literal('dzen-retained-draft/1'),objectId:z.string().regex(/^[\w-]{1,200}$/),accountMatched:z.literal(true),editorLoaded:z.boolean(),titleMatches:z.boolean(),bodyMatches:z.boolean(),fileInputCount:z.number().int().min(0).max(100),imageInputCount:z.number().int().min(0).max(100),fileAccepts:z.array(z.string().regex(/^[a-zA-Z0-9*/., +_-]{0,160}$/)).max(12),imageCount:z.number().int().min(0).max(100),imageControlLabels:z.array(z.string().max(80)).max(8),publishControlCount:z.number().int().min(0).max(20),blockedWrites:z.number().int().min(0).max(1000)}).strict();
++/** Only the durably retained original editor is opened. No menu/chooser click or provider mutation is performed. */
++export async function inspectRetainedDzenDraft(context:BrowserContext,page:Page,payload:Record<string,unknown>,original:SubmitObservation,signal:AbortSignal){
++    if(!originalDzenEditorUrl(original.editorUrl,original.accountId,original.objectId))throw Error('RPD_OBSERVATION');
++    const fence=new DzenWriteFence(original.accountId);let blockedWrites=0;
++    await context.routeWebSocket('**/*',socket=>socket.close());
++    await context.route('**/*',route=>{const r=route.request();if(signal.aborted||!fence.allows(r.method(),r.url(),null)){blockedWrites=Math.min(1000,blockedWrites+1);return route.abort();}return route.continue();});
++    await page.goto(original.editorUrl!,{waitUntil:'domcontentloaded',timeout:30000});await page.waitForTimeout(1500);
++    const actual=new URL(page.url());
++    if(signal.aborted||!originalDzenEditorUrl(actual.origin+actual.pathname,original.accountId,original.objectId))throw Error('RPD_OBSERVATION');
++    const projection=await page.evaluate(()=>{
++        const title=document.querySelector('[contenteditable="true"][role="textbox"]:has(h1[data-block="true"])');
++        const body=document.querySelector('[contenteditable="true"][role="textbox"]:has(.zen-editor-block)');
++        const inputs=Array.from(document.querySelectorAll('input[type="file"]'));
++        const labels=Array.from(document.querySelectorAll('button,[role="button"]')).flatMap(node=>{
++            const label=(node.getAttribute('aria-label')||node.getAttribute('title')||node.textContent||'').trim();
++            return /изображени|фотограф|добавить фото|image|photo/i.test(label)&&label.length<=80?[label]:[];
++        });
++        return{title:(title instanceof HTMLElement?title.innerText:title?.textContent)??'',text:(body instanceof HTMLElement?body.innerText:body?.textContent)??'',editorLoaded:Boolean(title&&body),fileInputCount:inputs.length,
++            imageInputCount:inputs.filter(x=>(x.getAttribute('accept')??'').includes('image')).length,
++            fileAccepts:[...new Set(inputs.map(x=>x.getAttribute('accept')??''))].filter(x=>/^[a-zA-Z0-9*/., +_-]{0,160}$/.test(x)).slice(0,12),
++            imageCount:body?.querySelectorAll('img').length??0,imageControlLabels:[...new Set(labels)].slice(0,8),
++            publishControlCount:document.querySelectorAll('[data-testid="article-publish-btn"], [data-testid="publish-btn"]').length};
++    });
++    const {title,text,...counts}=projection;
++    return retainedDraftSchema.parse({protocol:'dzen-retained-draft/1',objectId:original.objectId,accountMatched:true,...counts,
++        titleMatches:dzenTextHash(title)===dzenTextHash(typeof payload.title==='string'?payload.title:''),
++        bodyMatches:dzenTextHash(text)===dzenTextHash(typeof payload.text==='string'?payload.text:''),blockedWrites});
++}
+diff --git a/services/provider-delivery/src/dzen-verification-route.ts b/services/provider-delivery/src/dzen-verification-route.ts
+new file mode 100644
+index 00000000..893f2afb
+--- /dev/null
++++ b/services/provider-delivery/src/dzen-verification-route.ts
+@@ -0,0 +1,92 @@
++import {createHash} from 'node:crypto';
++import type {FastifyInstance} from 'fastify';
++import {z} from 'zod';
++import {bindingSchema,assertScope,checkedObservation,type DeliveryBinding,type DeliveryReceipt,type DeliveryScope,type SubmitObservation} from './contract';
++import type {DeliveryJournal} from './journal';
++import {verifyBearerToken} from './runtime-config';
++import type {DzenNativeProof} from './dzen-native-verification';
++import {dzenReceiptCodec} from './dzen-native-receipt';
++import {deliveryTraceId} from './delivery-trace';
++import {dzenEditorInspectionSchema} from './dzen-editor-inspection';
++import {continuationAuthorizationSchema,continuationDigest} from './dzen-continuation-journal';
++import {continueDzenPublication} from './dzen-continuation';
++import type {DeliveryAdapter} from './runner';
++import {retainedDraftSchema} from './dzen-retained-draft';
++const payloadSchema=z.object({placement:z.enum(['article','post']),title:z.string().max(1000).optional(),text:z.string().min(1).max(50000),
++    imageUrl:z.string().url().optional(),imageSha256:z.string().regex(/^[a-f0-9]{64}$/).optional()}).strict();
++const inputSchema=z.object({binding:bindingSchema,traceId:z.string().regex(/^[a-f0-9]{32}$/),payload:payloadSchema,continuation:continuationAuthorizationSchema.optional()}).strict();
++interface Options {scope:DeliveryScope;authTokenSha256:string;journal:DeliveryJournal<DeliveryReceipt>;
++    adapter?:DeliveryAdapter;
++    withBrowser<T>(action:()=>Promise<T>):Promise<T>;
++    observe(payload:Record<string,unknown>,original:SubmitObservation,signal:AbortSignal):Promise<DzenNativeProof>;
++    inspectEditor?(accountId:string,signal:AbortSignal):Promise<z.infer<typeof dzenEditorInspectionSchema>>;
++    inspectDraft?(payload:Record<string,unknown>,original:SubmitObservation,signal:AbortSignal):Promise<z.infer<typeof retainedDraftSchema>>;
++    stop():Promise<void>}
++/** Default reconciliation is read-only; explicit Owner continuation is separately consumed and never replays deliver. */
++export function registerDzenVerificationRoute(app:FastifyInstance,prefix:string,options:Options):void {
++    app.post(`${prefix}/verify-publication`,async(request,reply)=>{
++        if(!verifyBearerToken(request.headers.authorization,options.authTokenSha256))return reply.code(401).send({code:'RPD_UNAUTHORIZED'});
++        let requestedBinding:DeliveryBinding|undefined;
++        try{
++            const value=typeof request.body==='string'?JSON.parse(request.body):request.body;
++            const {binding,traceId,payload,continuation}=inputSchema.parse(value);assertScope(binding,options.scope);
++            const ordered=Object.fromEntries(Object.keys(payload).sort().map(key=>[key,payload[key as keyof typeof payload]]));
++            if(createHash('sha256').update(JSON.stringify(ordered)).digest('hex')!==binding.packageDigest)throw Error('RPD_BINDING_CONFLICT');
++            if(traceId!==deliveryTraceId(binding))throw Error('RPD_BINDING_CONFLICT');
++            requestedBinding=binding;
++            const retained=options.journal.read(binding),trace=options.journal.readTrace(binding.taskId,traceId);
++            if(continuation){
++                if(!options.adapter)throw Error('RPD_RECOVERY');
++                const now=Date.now();const receipt=await continueDzenPublication({...options,adapter:options.adapter},{protocol:'planner-delivery/1',operation:'deliver_verified',requestId:'owner-pre-submit-continuation',binding,payload,issuedAt:new Date(now-1000).toISOString(),expiresAt:new Date(now+170000).toISOString()},continuation);
++                return reply.send({protocol:'planner-dzen-publication-verification/1',binding,traceId,state:'VERIFIED',retryAllowed:false,nativeReadOnly:false,continuationAuthorizationId:continuation.authorizationId,receipt});
++            }
++            const continued=options.journal.continuations().read(binding);
++            if(continued&&(continued.originalRecordSha256!==continuationDigest(retained)||continued.authorization.originalTraceSha256!==continuationDigest(trace?.events)))throw Error('RPD_BINDING_CONFLICT');
++            if(continued?.draftObservation&&!continued.submitObservation&&options.inspectDraft){
++                const events=continued.events,last=events.at(-1),original=checkedObservation(continued.draftObservation,binding);
++                if(!original||!last||last.event!=='completed'||events.some(e=>e.submitIntent||e.truncated||e.cleanupFailed||e.telemetryFailed))throw Error('RPD_RECOVERY');
++                const draftInspection=await options.withBrowser(async()=>{
++                    const controller=new AbortController();let timer:ReturnType<typeof setTimeout>|undefined;
++                    try{const deadline=new Promise<never>((_resolve,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error('RPD_DEADLINE'));},45000);});return retainedDraftSchema.parse(await Promise.race([options.inspectDraft!(payload,original,controller.signal),deadline]));}
++                    finally{clearTimeout(timer);controller.abort();try{await options.stop();}catch{options.journal.quarantine();throw Error('RPD_CLEANUP_FAILED');}}
++                });
++                if(draftInspection.objectId!==original.objectId||JSON.stringify(options.journal.continuations().read(binding))!==JSON.stringify(continued))throw Error('RPD_BINDING_CONFLICT');
++                return reply.code(409).send({code:'RPD_DZEN_RETAINED_DRAFT',binding,traceId,nativeReadOnly:true,retryAllowed:false,draftInspection,diagnostic:last});
++            }
++            if(retained?.state==='uncertain'&&!retained.submitObservation&&!continued&&options.inspectEditor){
++                const events=trace?.events,last=events?.at(-1);
++                if(!events?.length||!last||last.event!=='completed'||events.some(e=>e.attemptId!==binding.attemptId||e.submitIntent||e.truncated||e.cleanupFailed||e.telemetryFailed))throw Error('RPD_RECOVERY');
++                const editorInspection=await options.withBrowser(async()=>{
++                    const controller=new AbortController();let timer:ReturnType<typeof setTimeout>|undefined;
++                    const deadline=new Promise<never>((_resolve,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error('RPD_DEADLINE'));},45000);});
++                    try{return dzenEditorInspectionSchema.parse(await Promise.race([options.inspectEditor!(binding.accountId,controller.signal),deadline]));}
++                    finally{clearTimeout(timer);controller.abort();try{await options.stop();}catch{options.journal.quarantine();throw Error('RPD_CLEANUP_FAILED');}}
++                });
++                if(JSON.stringify(options.journal.read(binding))!==JSON.stringify(retained))throw Error('RPD_BINDING_CONFLICT');
++                return reply.code(409).send({code:'RPD_DZEN_EDITOR_OBJECT_NOT_RECORDED',traceId,binding,retryAllowed:false,nativeReadOnly:true,originalTraceSha256:continuationDigest(events),editorInspection});
++            }
++            const record=continued??options.journal.submittedForVerification(binding,traceId);const original=checkedObservation(record.submitObservation,binding);
++            if(!original||Boolean(payload.imageUrl)!==Boolean(payload.imageSha256))throw Error('RPD_RECOVERY');
++            const receipt=await options.withBrowser(async()=>{
++                const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),45000);
++                try{
++                    const verification=await options.observe(payload,original,controller.signal);
++                    if(controller.signal.aborted)throw Error('RPD_DEADLINE');
++                    const current=continued?options.journal.continuations().read(binding):options.journal.submittedForVerification(binding,traceId);
++                    if(JSON.stringify(current?.submitObservation)!==JSON.stringify(original))throw Error('RPD_BINDING_CONFLICT');
++                    return dzenReceiptCodec.decode({attemptId:binding.attemptId,generation:binding.generation,packageDigest:binding.packageDigest,
++                        objectId:verification.objectId,publicUrl:verification.publicUrl,publishedAt:verification.observedAt,verification},binding);
++                }finally{
++                    clearTimeout(timer);controller.abort();
++                    try{await options.stop();}catch{options.journal.quarantine();throw Error('RPD_CLEANUP_FAILED');}
++                }
++            });
++            return reply.send({protocol:'planner-dzen-publication-verification/1',binding,traceId,state:'VERIFIED',retryAllowed:false,nativeReadOnly:true,...(continued?{continuationAuthorizationId:continued.authorization.authorizationId}:{}),receipt});
++        }catch(error:unknown){
++            if(error instanceof Error&&error.message==='RPD_CLEANUP_FAILED')options.journal.quarantine();
++            const code=error instanceof Error&&/^RPD_[A-Z0-9_]{1,60}$/.test(error.message)?error.message:'RPD_DZEN_VERIFICATION_UNAVAILABLE';
++            const diagnostic=requestedBinding?options.journal.continuations().read(requestedBinding)?.events.at(-1):undefined;
++            return reply.code(409).send({code,retryAllowed:false,...(diagnostic?{diagnostic}:{})});
++        }
++    });
++}
+diff --git a/services/provider-delivery/src/dzen-write-fence.ts b/services/provider-delivery/src/dzen-write-fence.ts
+new file mode 100644
+index 00000000..ffe0cbbe
+--- /dev/null
++++ b/services/provider-delivery/src/dzen-write-fence.ts
+@@ -0,0 +1,33 @@
++import {dzenPublisherBinding} from './dzen-request-binding';
++/** Native UI request fence; no write is admitted before the durable hook and at most one final POST can leave this attempt. */
++export class DzenWriteFence {
++    private phase:'readonly'|'editing'|'submitting'|'observing'='readonly';
++    private objectId:string|null=null;
++    private creates=0;
++    private uploads=0;
++    private submits=0;
++    private violation=false;
++    constructor(private readonly accountId:string){}
++    beginEditing():void {if(this.phase!=='readonly')throw Error('RPD_DZEN_WRITE_FENCE_VIOLATION');this.phase='editing';}
++    permitSubmit(objectId:string):void {if(this.phase!=='editing'||!/^[\w-]{1,200}$/.test(objectId))throw Error('RPD_DZEN_WRITE_FENCE_VIOLATION');this.objectId=objectId;this.phase='submitting';}
++    observe():void {this.phase='observing';}
++    get submitCount():number{return this.submits;}
++    get deniedMutation():boolean{return this.violation;}
++    allows(method:string,value:string,currentEditorId:string|null,body:string|null=null):boolean {
++        let u:URL;try{u=new URL(value);}catch{return false;}
++        if(u.protocol!=='https:'||u.username||u.password||u.port)return false;
++        if(['GET','HEAD','OPTIONS'].includes(method))return['dzen.ru','dzeninfra.ru','yastatic.net','yandex.net','yandex.ru','ya.ru'].some(h=>u.hostname===h||u.hostname.endsWith('.'+h))
++            &&!/(?:^|\/)(?:seen-until|mark-read|mark-viewed|delete|remove|subscribe|unsubscribe|like|dislike|update)(?:\/|$)/i.test(u.pathname);
++        if(u.origin!=='https://dzen.ru'||!['POST','PUT','PATCH'].includes(method))return false;
++        const root=`/editor-api/v2/publisher/${this.accountId}/publication`;
++        const editing=this.phase==='editing'||this.phase==='submitting';
++        if(u.pathname===root&&method==='POST'&&this.phase==='editing'&&this.creates===0){this.creates++;return true;}
++        if(u.pathname==='/editor-api/v2/add-publication'&&method==='POST'&&this.phase==='editing'&&this.creates===0&&dzenPublisherBinding(body,this.accountId)==='matched'){this.creates++;return true;}
++        const object=this.objectId??currentEditorId;
++        if(editing&&object&&u.pathname===`${root}/${object}`)return true;
++        if(this.phase==='editing'&&object&&u.pathname==='/editor-api/v2/add-image'&&method==='POST'&&this.uploads===0){this.uploads++;return true;}
++        if(this.phase==='submitting'&&this.objectId&&u.pathname===`${root}/${this.objectId}/publish`&&method==='POST'&&this.submits===0){this.submits++;this.phase='observing';return true;}
++        if(this.submits===0&&u.pathname.startsWith('/editor-api/')&&/\/publication(?:\/|$)|\/add-image$|\/add-publication$/.test(u.pathname))this.violation=true;
++        return false;
++    }
++}
+diff --git a/services/provider-delivery/src/journal.ts b/services/provider-delivery/src/journal.ts
+index e7181316..0318711c 100644
+--- a/services/provider-delivery/src/journal.ts
++++ b/services/provider-delivery/src/journal.ts
+@@ -3,14 +3,15 @@ import {DatabaseSync} from 'node:sqlite';
+ import {closeSync, lstatSync, mkdirSync, openSync, realpathSync, fsyncSync} from 'node:fs';
+ import {dirname, isAbsolute, join, resolve} from 'node:path';
+ import {z} from 'zod';
++import {DzenContinuationJournal} from './dzen-continuation-journal';
+ import {assertScope, bindingSchema, DeliveryBinding,
+     DeliveryScope, DeliveryReceipt, checkedObservation, SubmitObservation, submitObservationSchema, ReceiptCodec, ReceiptDocument, projectedReceiptCodec, scopeSchema} from './contract';
+ 
+ const stateSchema = z.enum(['prepared', 'mutation_intent', 'submit_intent', 'uncertain', 'receipt', 'acknowledged']);
+ const recordSchema = z.object({binding: bindingSchema, state: stateSchema,
+-    receipt: z.record(z.string(), z.unknown()).nullable(), submitObservation: submitObservationSchema.optional()}).strict();
++    receipt: z.record(z.string(), z.unknown()).nullable(), submitObservation: submitObservationSchema.optional(),draftObservation:submitObservationSchema.optional()}).strict();
+ export interface JournalRecord<R extends ReceiptDocument = DeliveryReceipt> {
+-    binding: DeliveryBinding; state: z.infer<typeof stateSchema>; receipt: R | null; submitObservation?: SubmitObservation;
++    binding: DeliveryBinding; state: z.infer<typeof stateSchema>; receipt: R | null; submitObservation?: SubmitObservation;draftObservation?:SubmitObservation;
+ }
+ function codecId(codec: ReceiptCodec<ReceiptDocument>): string {
+     if (!/^[a-zA-Z0-9._-]{1,160}$/.test(codec.id)) throw Error('RPD_CODEC');
+@@ -45,6 +46,7 @@ function createPrivateFile(path: string): void {
+  * releases on process exit and never requires deleting a stale lock file.
+  */
+ export class DeliveryJournal<R extends ReceiptDocument = DeliveryReceipt> {
++    continuations():DzenContinuationJournal {this.ensureOpen();return new DzenContinuationJournal(this.db,()=>this.ensureOpen());}
+     private closed = false;
+     private failed = false;
+     private constructor(private db: DatabaseSync, private lock: DatabaseSync, private scope: DeliveryScope,
+@@ -131,9 +133,19 @@ export class DeliveryJournal<R extends ReceiptDocument = DeliveryReceipt> {
+         if ((action === 'mutation_intent' && record.state !== 'prepared')
+             || (action === 'submit_intent' && record.state !== 'mutation_intent')) throw Error('RPD_RECOVERY');
+         const observed = action === 'submit_intent' ? checkedObservation(observation, record.binding) : undefined;
++        if(record.draftObservation&&action==='submit_intent'&&(!observed||observed.objectId!==record.draftObservation.objectId||observed.accountId!==record.draftObservation.accountId||(record.draftObservation.editorUrl&&observed.editorUrl!==record.draftObservation.editorUrl)))throw Error('RPD_BINDING_CONFLICT');
+         this.write({...record, state: action, ...(observed ? {submitObservation: observed} : {})});
+     }
+ 
++    /** Retain the original Dzen object before content filling; never grants Submit or replaces its identity. */
++    retainDraft(input:DeliveryBinding,value:unknown):void {
++        if(this.quarantined())throw Error('RPD_QUARANTINED');
++        const record=this.required(input);if(input.provider!=='dzen'||record.state!=='mutation_intent')throw Error('RPD_RECOVERY');
++        const observed=checkedObservation(value,record.binding);if(!observed)throw Error('RPD_RECOVERY');
++        if(record.draftObservation){if(JSON.stringify(record.draftObservation)!==JSON.stringify(observed))throw Error('RPD_BINDING_CONFLICT');return;}
++        this.write({...record,draftObservation:observed});
++    }
++
+     /** Retain the full receipt through the trusted provider codec bound to original identity. */
+     saveReceipt(input: DeliveryBinding, raw: unknown): void {
+         const record = this.required(input), receipt = this.checked(raw, record.binding);
+@@ -206,7 +218,7 @@ export class DeliveryJournal<R extends ReceiptDocument = DeliveryReceipt> {
+     /** Original submitted record only; inspection never reclaims, archives or resets custody. */
+     submittedForVerification(input:DeliveryBinding,traceId:string):JournalRecord<R> {
+         this.ensureOpen();
+-        if(this.quarantined()||input.provider!=='vk'||traceId!==deliveryTraceId(input))throw Error('RPD_RECOVERY');
++        if(this.quarantined()||!['vk','dzen'].includes(input.provider)||traceId!==deliveryTraceId(input))throw Error('RPD_RECOVERY');
+         const record=this.required(input);
+         if(!['submit_intent','uncertain','receipt','acknowledged'].includes(record.state))throw Error('RPD_RECOVERY');
+         const trace=this.readTrace(input.taskId,traceId);
+@@ -265,6 +277,10 @@ export class DeliveryJournal<R extends ReceiptDocument = DeliveryReceipt> {
+             checkedObservation(record.submitObservation, record.binding);
+             if (record.receipt && record.receipt.objectId !== record.submitObservation.objectId) throw Error('RPD_STORAGE');
+         }
++        if(record.draftObservation){
++            if(record.binding.provider!=='dzen'||record.state==='prepared')throw Error('RPD_STORAGE');checkedObservation(record.draftObservation,record.binding);
++            if(record.submitObservation&&(record.submitObservation.objectId!==record.draftObservation.objectId||record.submitObservation.accountId!==record.draftObservation.accountId||(record.draftObservation.editorUrl&&record.submitObservation.editorUrl!==record.draftObservation.editorUrl)))throw Error('RPD_STORAGE');
++        }
+         return {...record, receipt: record.receipt ? this.checked(record.receipt, record.binding) : null};
+     }
+     private write(record: JournalRecord<R>): void {
+diff --git a/services/provider-delivery/src/runner.ts b/services/provider-delivery/src/runner.ts
+index 00d52eae..0441baff 100644
+--- a/services/provider-delivery/src/runner.ts
++++ b/services/provider-delivery/src/runner.ts
+@@ -12,7 +12,7 @@ export interface DeliveryControl<R extends ReceiptDocument = DeliveryReceipt> {
+ }
+ /** Provider-owned implementation must honor cancellation and terminate its process in stop(). */
+ export interface DeliveryAdapter {
+-    publish(packet: DeliveryPackage, hooks: {beforeMutation(): Promise<void>; beforeSubmit(observation?: SubmitObservation): Promise<void>;phase?(phase:DeliveryPhase):void},
++    publish(packet: DeliveryPackage, hooks: {beforeMutation(): Promise<void>; beforeSubmit(observation?: SubmitObservation): Promise<void>;observeDraft?(observation:SubmitObservation):Promise<void>;phase?(phase:DeliveryPhase):void},
+         signal: AbortSignal): Promise<unknown>;
+     stop(): Promise<void>;
+ }
+@@ -108,6 +108,9 @@ export class DeliveryRunner<R extends ReceiptDocument = DeliveryReceipt> {
+                         journal.intent(binding, 'mutation_intent');trace?.intent('mutation_intent');
+                         await call(() => control.start(binding, controller.signal), 10000); started = true;
+                     },
++                    observeDraft:async(value:SubmitObservation):Promise<void>=>{
++                        if(!started||controller.signal.aborted||remaining()<=0)throw Error('RPD_CANCELLED');journal.retainDraft(binding,value);
++                    },
+                     beforeSubmit: async (value?: SubmitObservation): Promise<void> => {
+                         if (!started || controller.signal.aborted || remaining() <= 0) throw Error('RPD_CANCELLED');
+                         const observation = checkedObservation(value, binding);
+diff --git a/services/provider-delivery/src/runtime.ts b/services/provider-delivery/src/runtime.ts
+index 6a8d52a8..b9cbff4e 100644
+--- a/services/provider-delivery/src/runtime.ts
++++ b/services/provider-delivery/src/runtime.ts
+@@ -21,6 +21,7 @@ import {
+ } from './runtime-config';
+ import {VkBrowserDeliveryAdapter, vkReceiptCodec} from './vk-browser-adapter';
+ import {DzenBrowserDeliveryAdapter, dzenReceiptCodec} from './dzen-browser-adapter';
++import {registerDzenVerificationRoute} from './dzen-verification-route';
+ 
+ export interface RuntimeOptions {journal: string; profile: string; port: number; host: '127.0.0.1' | '0.0.0.0'}
+ export interface MultiRuntimeOptions {
+@@ -127,6 +128,12 @@ export async function startActiveRuntime(input: ActiveRuntimeConfig, options: Ru
+         });
+         registerDeliveryCapabilities(app, config);
+         registerTraceRoute(app,'',config.scope,config.authTokenSha256,journal);
++        if(adapter instanceof DzenBrowserDeliveryAdapter)registerDzenVerificationRoute(app,'',{
++            adapter,
++            scope:config.scope,authTokenSha256:config.authTokenSha256,journal,
++            async withBrowser(action){if(browserBusy||runner.active)throw Error('RPD_BROWSER_BUSY');browserBusy=true;try{return await action();}finally{browserBusy=false;}},
++            inspectDraft:(payload,original,signal)=>adapter.inspectDraft(payload,original,signal),inspectEditor:(accountId,signal)=>adapter.inspectEditor(accountId,signal),observe:(payload,original,signal)=>adapter.observePublication(payload,original,signal),stop:()=>adapter.stop(),
++        });
+         if(adapter instanceof VkBrowserDeliveryAdapter)registerVkVerificationRoute(app,'',{
+             scope:config.scope,authTokenSha256:config.authTokenSha256,journal,
+             async withBrowser(action){if(browserBusy||runner.active)throw Error('RPD_BROWSER_BUSY');browserBusy=true;try{return await action();}finally{browserBusy=false;}},
+@@ -273,6 +280,13 @@ export async function startMultiActiveRuntime(
+     let browserBusy = false;
+ 
+     const registerSlotRoutes = (slot: MultiProviderSlot, prefix: string): void => {
++        const dzenAdapter=slot.adapter;
++        if(dzenAdapter instanceof DzenBrowserDeliveryAdapter)registerDzenVerificationRoute(app,prefix,{
++            adapter:dzenAdapter,
++            scope:slot.config.scope,authTokenSha256:slot.config.authTokenSha256,journal:slot.journal,
++            async withBrowser(action){if(browserBusy||slots.some(s=>s.runner.active))throw Error('RPD_BROWSER_BUSY');browserBusy=true;try{return await action();}finally{browserBusy=false;}},
++            inspectDraft:(payload,original,signal)=>dzenAdapter.inspectDraft(payload,original,signal),inspectEditor:(accountId,signal)=>dzenAdapter.inspectEditor(accountId,signal),observe:(payload,original,signal)=>dzenAdapter.observePublication(payload,original,signal),stop:()=>dzenAdapter.stop(),
++        });
+         registerTraceRoute(app,prefix,slot.config.scope,slot.config.authTokenSha256,slot.journal);
+         const vkAdapter=slot.adapter;
+         if(vkAdapter instanceof VkBrowserDeliveryAdapter)registerVkVerificationRoute(app,prefix,{
+diff --git a/tests/tdpd/dzen-continuation.test.cjs b/tests/tdpd/dzen-continuation.test.cjs
+new file mode 100644
+index 00000000..29d50202
+--- /dev/null
++++ b/tests/tdpd/dzen-continuation.test.cjs
+@@ -0,0 +1,22 @@
++const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{createHash}=require('node:crypto');
++const base=process.env.RPD_DIST||'/opt/planner/rpd-dist';
++const {DeliveryJournal}=require(base+'/journal.js'),{DeliveryRunner}=require(base+'/runner.js'),{deliveryTraceId}=require(base+'/delivery-trace.js');
++const {continueDzenPublication}=require(base+'/dzen-continuation.js'),{dzenReceiptCodec}=require(base+'/dzen-native-receipt.js'),{verifyDzenObservation}=require(base+'/dzen-native-verification.js');
++const scope={projectId:7,provider:'dzen',accountId:'fixture-account',installationId:'fixture-slot'},payload={placement:'article',title:'Fixture',text:'Approved body.'};
++const binding={...scope,taskId:41,attemptId:81,jobId:null,workItemId:null,generation:1,revision:2,packageDigest:createHash('sha256').update(JSON.stringify(Object.fromEntries(Object.keys(payload).sort().map(k=>[k,payload[k]])))).digest('hex'),manifest:'fixture',key:'original-key'};
++const observation={objectId:'new-object',accountId:scope.accountId,editorUrl:'https://dzen.ru/profile/editor/id/fixture-account/new-object/edit'};
++async function fixture(t,submitted=false,failure='RPD_UI_TIMEOUT'){const root=fs.mkdtempSync(path.join(os.tmpdir(),'dzen-cont-')),dir=path.join(root,'journal');DeliveryJournal.initialize(dir,scope,dzenReceiptCodec);const journal=DeliveryJournal.open(dir,scope,dzenReceiptCodec);t.after(()=>{journal.close();fs.rmSync(root,{recursive:true,force:true});});const now=Date.now();const packet={protocol:'planner-delivery/1',operation:'deliver_verified',requestId:'fixture',binding,payload,issuedAt:new Date(now-1000).toISOString(),expiresAt:new Date(now+120000).toISOString()};
++ const runner=new DeliveryRunner({enabled:true,scope,journal,traceSink(){},control:{async start(){},async permit(){},async custody(){}},adapter:{async publish(_p,h){await h.beforeMutation();if(submitted)await h.beforeSubmit(observation);throw Error(failure);},async stop(){}}});await runner.run(JSON.stringify(packet));const trace=journal.readTrace(binding.taskId,deliveryTraceId(binding));const authorization={protocol:'dzen-pre-submit-continuation/1',authorizationId:900,actorId:'user:3',acceptedPackageHash:'a'.repeat(64),acceptPossibleBlankDraft:true,originalTraceSha256:createHash('sha256').update(JSON.stringify(trace.events)).digest('hex'),issuedAt:new Date(now-1000).toISOString(),expiresAt:new Date(now+120000).toISOString()};
++ const state={sends:0,submits:0,busy:false,crash:false},options={journal,async withBrowser(fn){if(state.busy)throw Error('RPD_BROWSER_BUSY');state.busy=true;try{return await fn();}finally{state.busy=false;}},adapter:{async publish(_p,h){state.sends++;await h.beforeMutation();await h.observeDraft(observation);if(state.crash)throw Error('RPD_UI_TIMEOUT');await h.beforeSubmit(observation);state.submits++;const verification=verifyDzenObservation({...observation,...payload},{url:'https://dzen.ru/a/new-object',canonical:'https://dzen.ru/a/new-object',accountIds:[scope.accountId],title:payload.title,text:payload.text,bodyCount:1,mediaIdentities:[],restricted:false});return{attemptId:binding.attemptId,generation:binding.generation,packageDigest:binding.packageDigest,objectId:observation.objectId,publicUrl:verification.publicUrl,publishedAt:verification.observedAt,verification};},async stop(){}}};return{journal,packet,authorization,options,state};}
++test('DZEN-C01 one continuation retains original journal and trace; duplicate cannot send',async t=>{const f=await fixture(t),old=f.journal.read(binding),trace=f.journal.readTrace(binding.taskId,deliveryTraceId(binding));const receipt=await continueDzenPublication(f.options,f.packet,f.authorization);assert.equal(receipt.objectId,'new-object');assert.equal(f.state.submits,1);assert.deepEqual(f.journal.read(binding),old);assert.deepEqual(f.journal.readTrace(binding.taskId,deliveryTraceId(binding)),trace);await assert.rejects(continueDzenPublication(f.options,f.packet,f.authorization),/RPD_RECOVERY/);assert.equal(f.state.sends,1);assert.equal(f.journal.continuations().read(binding).submitObservation.objectId,'new-object');});
++test('DZEN-C02 original Submit intent forbids continuation',async t=>{const f=await fixture(t,true);await assert.rejects(continueDzenPublication(f.options,f.packet,f.authorization),/RPD_RECOVERY/);assert.equal(f.state.sends,0);});
++for(const [name,change] of [['trace',{originalTraceSha256:'b'.repeat(64)}],['expired',{expiresAt:'2020-01-01T00:00:00.000Z'}],['owner acknowledgement',{acceptPossibleBlankDraft:false}]])test('DZEN-C03 reject '+name+' before mutation',async t=>{const f=await fixture(t);await assert.rejects(continueDzenPublication(f.options,f.packet,{...f.authorization,...change}));assert.equal(f.state.sends,0);});
++test('DZEN-C04 crash after draft checkpoint is retained and cannot restart Create',async t=>{const f=await fixture(t);f.state.crash=true;await assert.rejects(continueDzenPublication(f.options,f.packet,f.authorization));assert.equal(f.journal.continuations().read(binding).draftObservation.objectId,'new-object');assert.equal(f.state.submits,0);await assert.rejects(continueDzenPublication(f.options,f.packet,f.authorization));assert.equal(f.state.sends,1);});
++test('DZEN-C05 concurrent calls consume only one continuation',async t=>{const f=await fixture(t);const result=await Promise.allSettled([continueDzenPublication(f.options,f.packet,f.authorization),continueDzenPublication(f.options,f.packet,f.authorization)]);assert.equal(result.filter(x=>x.status==='fulfilled').length,1);assert.equal(f.state.sends,1);});
++test('DZEN-C06 busy executor does not consume authorization',async t=>{const f=await fixture(t);f.state.busy=true;await assert.rejects(continueDzenPublication(f.options,f.packet,f.authorization));assert.equal(f.journal.continuations().read(binding),null);});
++test('DZEN-C07 changed payload cannot use unchanged package binding',async t=>{const f=await fixture(t);await assert.rejects(continueDzenPublication(f.options,{...f.packet,payload:{...payload,text:'changed'}},f.authorization));assert.equal(f.state.sends,0);});
++test('DZEN-C08 a foreign account binding cannot read or consume local custody',async t=>{const f=await fixture(t);await assert.rejects(continueDzenPublication(f.options,{...f.packet,binding:{...binding,accountId:'foreign'}},f.authorization));assert.equal(f.state.sends,0);});
++test('DZEN-C09 a native rights denial is not an eligible early-editor failure',async t=>{const f=await fixture(t,false,'RPD_DZEN_CREATE_FORBIDDEN');await assert.rejects(continueDzenPublication(f.options,f.packet,f.authorization));assert.equal(f.state.sends,0);});
++test('DZEN-C10 truncated original evidence cannot authorize mutation',async t=>{const f=await fixture(t);const events=f.journal.readTrace(binding.taskId,deliveryTraceId(binding)).events;f.journal.appendTrace(binding,{...events.at(-1),truncated:true});await assert.rejects(continueDzenPublication(f.options,f.packet,f.authorization));assert.equal(f.state.sends,0);});
++test('DZEN-C11 changed native object cannot obtain final Submit',async t=>{const f=await fixture(t);f.options.adapter.publish=async(_p,h)=>{await h.beforeMutation();await h.observeDraft(observation);await h.beforeSubmit({...observation,objectId:'foreign-object'});f.state.submits++;};await assert.rejects(continueDzenPublication(f.options,f.packet,f.authorization));assert.equal(f.state.submits,0);assert.equal(f.journal.continuations().read(binding).submitObservation,undefined);});
++test('DZEN-C12 cleanup failure quarantines without returning a successful result or a secret',async t=>{const f=await fixture(t);f.options.adapter.stop=async()=>{throw Error('SECRET_MUST_NOT_ESCAPE');};await assert.rejects(continueDzenPublication(f.options,f.packet,f.authorization),/RPD_CLEANUP_FAILED/);assert.equal(f.journal.quarantined(),true);});
+diff --git a/tests/tdpd/dzen-editor-dom.cjs b/tests/tdpd/dzen-editor-dom.cjs
+new file mode 100644
+index 00000000..64bf3d79
+--- /dev/null
++++ b/tests/tdpd/dzen-editor-dom.cjs
+@@ -0,0 +1,12 @@
++const {chromium}=require('playwright'),assert=require('node:assert/strict');
++const {inspectDzenEditor}=require((process.env.RPD_DIST||'/test')+'/dzen-editor-inspection.js');
++(async()=>{const browser=await chromium.launch({executablePath:'/usr/bin/chromium',headless:true,chromiumSandbox:true,args:['--disable-dev-shm-usage','--disable-gpu']});
++try{const context=await browser.newContext(),p=await context.newPage();let guard,requests=0;
++const wrappedContext={routeWebSocket:(...a)=>context.routeWebSocket(...a),setOffline:(...a)=>context.setOffline(...a),on:(...a)=>context.on(...a),off:(...a)=>context.off(...a),async route(pattern,handler){guard=handler;await context.route(pattern,r=>{requests++;return handler(r);});}};
++const page={getByRole:(...a)=>p.getByRole(...a),waitForTimeout:(...a)=>p.waitForTimeout(...a),url:()=> 'https://dzen.ru/profile/editor/id/fixture-account/publications',locator:(...a)=>p.locator(...a),evaluate:(...a)=>p.evaluate(...a),
++async goto(){await p.setContent('<button data-testid="add-publication-button" onclick="document.getElementById(\'choice\').hidden=false">Create menu</button><a id="choice" hidden role="button" aria-label="Написать статью" target="_blank" href="https://dzen.ru/profile/editor/id/fixture-account/article/edit">Написать статью</a>');}};
++const inspection=await inspectDzenEditor(wrappedContext,page,'fixture-account',new AbortController().signal);
++assert.equal(inspection.articleChoices,1);assert.equal(inspection.articleTarget,'blank');assert.equal(inspection.articleHrefPath,'/profile/editor/id/fixture-account/article/edit');assert.equal(inspection.creationProbe,'static_assets_only');assert.equal(inspection.popupCount,1);assert.deepEqual(inspection.creationRequestKinds,['editor_navigation']);assert.equal(context.pages().length,2);
++for(const [method,url] of [['POST','https://dzen.ru/editor-api/v2/publisher/fixture-account/publication'],['GET','https://dzen.ru/editor-api/mark-read'],['GET','https://foreign.invalid/']]){let aborted=false;await guard({request:()=>({url:()=>url,method:()=>method}),abort(){aborted=true;},continue(){throw Error('forbidden request escaped');}});assert.equal(aborted,true);}
++console.log(JSON.stringify({fixture:'synthetic native editor menu only',browser:browser.version(),popupChoicesInspected:1,offlineControlClicks:1,externalCreateRequests:0,submitClicks:0,blockedRequests:requests,guards:3}));
++}finally{await browser.close();}})().catch(error=>{console.error(error);process.exitCode=1;});
+diff --git a/tests/tdpd/dzen-editor-open.test.cjs b/tests/tdpd/dzen-editor-open.test.cjs
+new file mode 100644
+index 00000000..eb15aff1
+--- /dev/null
++++ b/tests/tdpd/dzen-editor-open.test.cjs
+@@ -0,0 +1,9 @@
++const test=require('node:test'),assert=require('node:assert/strict'),{EventEmitter}=require('node:events');
++const {openDzenEditor}=require((process.env.RPD_DIST||'/opt/planner/rpd-dist')+'/dzen-editor-open.js');
++const account='fixture-account',studio='https://dzen.ru/profile/editor/id/'+account+'/publications';
++function page(url){return{value:url,url(){return this.value;},isClosed(){return false;}};}
++function context(pages){return Object.assign(new EventEmitter(),{pages:()=>pages});}
++function response(status){return{status:()=>status,request:()=>({method:()=> 'POST',url:()=> 'https://dzen.ru/editor-api/v2/add-publication',postData:()=>JSON.stringify({publisherId:account})})};}
++test('DZEN-E01 current native same-page editor follows its acknowledged creation',async()=>{const p=page(studio),ctx=context([p]);const entered=await openDzenEditor(ctx,p,account,async()=>{p.value='https://dzen.ru/profile/editor/id/'+account+'/fixture-object/edit';ctx.emit('response',response(200));},new AbortController().signal,()=>false);assert.equal(entered.objectId,'fixture-object');assert.equal(entered.page,p);assert.equal(ctx.listenerCount('response'),0);});
++test('DZEN-E02 a new scoped popup can be followed but an older editor tab is never adopted',async()=>{const p=page(studio),old=page('https://dzen.ru/profile/editor/id/'+account+'/older-object/edit'),pages=[p,old],ctx=context(pages);const fresh=page('https://dzen.ru/profile/editor/id/'+account+'/new-object/edit');const entered=await openDzenEditor(ctx,p,account,async()=>{pages.push(fresh);ctx.emit('response',response(200));},new AbortController().signal,()=>false);assert.equal(entered.page,fresh);assert.equal(entered.objectId,'new-object');});
++test('DZEN-E03 native creation denial is explicit before fill and does not become a navigation timeout',async()=>{const p=page(studio),ctx=context([p]);await assert.rejects(openDzenEditor(ctx,p,account,async()=>{ctx.emit('response',response(403));},new AbortController().signal,()=>false),/RPD_DZEN_CREATE_FORBIDDEN/);assert.equal(ctx.listenerCount('response'),0);});
+diff --git a/tests/tdpd/dzen-lazy-control-fixture.cjs b/tests/tdpd/dzen-lazy-control-fixture.cjs
+new file mode 100644
+index 00000000..2669e5d3
+--- /dev/null
++++ b/tests/tdpd/dzen-lazy-control-fixture.cjs
+@@ -0,0 +1,10 @@
++const {chromium}=require('playwright'),assert=require('node:assert/strict');
++const {inspectDzenEditor}=require('/opt/planner/rpd-dist/dzen-editor-inspection.js');
++(async()=>{const browser=await chromium.launch({executablePath:'/usr/bin/chromium',headless:true,chromiumSandbox:true,args:['--disable-dev-shm-usage','--disable-gpu']});
++try{const context=await browser.newContext({serviceWorkers:'block'}),p=await context.newPage();let assets=0,blocked=0;
++const wrapped={routeWebSocket:(...a)=>context.routeWebSocket(...a),setOffline:(...a)=>context.setOffline(...a),on:(...a)=>context.on(...a),off:(...a)=>context.off(...a),async route(pattern,handler){await context.route(pattern,r=>handler({request:()=>r.request(),abort(){blocked++;return r.abort();},continue(){assets++;assert.ok(r.request().url().endsWith('/static/native-create-fixture.js'));return r.fulfill({status:200,contentType:'application/javascript',body:'fetch("https://dzen.ru/editor-api/v2/add-publication",{method:"POST",body:JSON.stringify({publisherId:"fixture-account",secret:"fixture-secret-must-not-leak"})}).catch(()=>{});'});}}));}};
++const page={getByRole:(...a)=>p.getByRole(...a),waitForTimeout:(...a)=>p.waitForTimeout(...a),url:()=> 'https://dzen.ru/profile/editor/id/fixture-account/publications',locator:(...a)=>p.locator(...a),evaluate:(...a)=>p.evaluate(...a),async goto(){await p.setContent('<button data-testid="add-publication-button" onclick="document.getElementById(\'choice\').hidden=false">Menu</button><button id="choice" hidden aria-label="Написать статью" onclick="const s=document.createElement(\'script\');s.src=\'https://dzen.ru/static/native-create-fixture.js\';document.head.appendChild(s)">Написать статью</button>');}};
++const inspection=await inspectDzenEditor(wrapped,page,'fixture-account',new AbortController().signal);
++assert.equal(inspection.creationProbe,'static_assets_only');assert.equal(assets,1);assert.equal(blocked,1);const creation=inspection.creationRequests.find(r=>r.pathTemplate==='/editor-api/v2/add-publication');assert.equal(creation.method,'POST');assert.equal(creation.blocked,true);assert.equal(creation.publisherBinding,'matched');assert.equal(JSON.stringify(inspection).includes('fixture-secret'),false);
++console.log(JSON.stringify({fixture:'synthetic lazy native control',staticAssets:assets,blockedCreateRequests:blocked,externalCreateRequests:0,submitClicks:0}));
++}finally{await browser.close();}})().catch(error=>{console.error(error);process.exitCode=1;});
+diff --git a/tests/tdpd/dzen-native-dom.cjs b/tests/tdpd/dzen-native-dom.cjs
+new file mode 100644
+index 00000000..a0bbda44
+--- /dev/null
++++ b/tests/tdpd/dzen-native-dom.cjs
+@@ -0,0 +1,13 @@
++const {chromium}=require('playwright'),assert=require('node:assert/strict');
++const {readDzenPublishedObject}=require((process.env.RPD_DIST||'/opt/planner/rpd-dist')+'/dzen-native-reader.js');
++(async()=>{const browser=await chromium.launch({executablePath:'/usr/bin/chromium',headless:true,chromiumSandbox:true,args:['--disable-dev-shm-usage','--disable-gpu']});
++ try{const p=await browser.newPage();let requests=0,current='',guard;
++  const page={waitForFunction:(...args)=>p.waitForFunction(...args),locator:(...a)=>p.locator(...a),async route(_pattern,handler){guard=handler;await p.route('**/*',route=>{requests++;return route.abort();});},
++   async goto(url){current=url;await p.setContent('<link rel="canonical" href="https://dzen.ru/a/fixture-object"><header class="article-header"><h1 class="article-header__title">Synthetic title</h1><a href="https://dzen.ru/id/fixture-account">Author</a></header><main class="article-render__container"><p>Synthetic body.</p><img id="image"></main>');await p.evaluate(()=>Object.defineProperties(document.getElementById('image'),{src:{value:'https://avatars.mds.yandex.net/get-zen_doc/42/image-id/orig'},complete:{value:true},naturalWidth:{value:40}}));},
++   async evaluate(fn){return{...await p.evaluate(fn),url:current};}};
++  const proof=await readDzenPublishedObject(page,{accountId:'fixture-account',objectId:'fixture-object',placement:'article',title:'Synthetic title',text:'Synthetic body.',imageSha256:'a'.repeat(64),imageIdentity:'get-zen_doc/42/image-id'},new AbortController().signal);
++  assert.equal(proof.protocol,'dzen-native-publication/1');assert.equal(requests,0);
++  for(const [method,url] of [['POST','https://dzen.ru/api/write'],['GET','https://dzen.ru/api/mark-read'],['GET','https://foreign.invalid/a']]){let aborted=false;await guard({request:()=>({url:()=>url,method:()=>method}),abort(){aborted=true;},continue(){throw Error('must not allow mutation/foreign request');}});assert.equal(aborted,true);}
++  console.log(JSON.stringify({fixture:'synthetic native DOM only',browser:browser.version(),networkRequests:requests,proofProtocol:proof.protocol,readonlyGuards:3}));
++ }finally{await browser.close();}
++})().catch(error=>{console.error(error);process.exitCode=1;});
+diff --git a/tests/tdpd/dzen-native-verification.test.cjs b/tests/tdpd/dzen-native-verification.test.cjs
+new file mode 100644
+index 00000000..94be7398
+--- /dev/null
++++ b/tests/tdpd/dzen-native-verification.test.cjs
+@@ -0,0 +1,52 @@
++const test=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');
++const base=process.env.RPD_DIST||'/opt/planner/rpd-dist';
++const api=fs.existsSync(base+'/dzen-native-verification.js')?require(base+'/dzen-native-verification.js'):{};
++const input={accountId:'fixture-account',objectId:'fixture-object',placement:'article',title:'Synthetic title',text:'Synthetic accepted body.',imageSha256:'a'.repeat(64),imageIdentity:'get-zen_doc/42/image-id'};
++const observation={url:'https://dzen.ru/a/fixture-object',canonical:'https://dzen.ru/a/fixture-object',accountIds:['fixture-account'],title:'Synthetic title',text:'Synthetic accepted body.',bodyCount:1,mediaIdentities:['get-zen_doc/42/image-id'],restricted:false};
++function verify(value){assert.equal(typeof api.verifyDzenObservation,'function','native verification behavior must be implemented');return api.verifyDzenObservation(input,value);}
++test('DZEN-N01 exact native public object/content/account/media produces verified evidence',()=>{
++ const proof=verify(observation);assert.equal(proof.protocol,'dzen-native-publication/1');assert.equal(proof.objectId,input.objectId);assert.equal(proof.mediaSha256,input.imageSha256);
++});
++for(const [name,change] of [['wrong account',{accountIds:['foreign']}],['draft URL',{url:'https://dzen.ru/profile/editor/id/fixture-account/fixture-object/edit'}],['wrong object',{canonical:'https://dzen.ru/a/foreign'}],['different body',{text:'Unrelated body.'}],['partial body',{bodyCount:2}],['missing media',{mediaIdentities:[]}],['challenge',{restricted:true}]])test('DZEN-N02 '+name+' never verifies',()=>{
++ assert.equal(typeof api.verifyDzenObservation,'function');assert.throws(()=>verify({...observation,...change}),/RPD_DZEN_IDENTITY_UNCONFIRMED/);
++});
++test('DZEN-N03 custody codec retains historical unverified receipts but does not invent verification',()=>{
++ const {dzenReceiptCodec}=require(base+'/dzen-native-receipt.js');const binding={provider:'dzen',accountId:'fixture-account',attemptId:81,generation:1,packageDigest:'a'.repeat(64)};
++ const old={attemptId:81,generation:1,packageDigest:binding.packageDigest,objectId:'fixture-object',publicUrl:'https://dzen.ru/a/fixture-object',publishedAt:'2026-10-18T12:00:00.000Z'};
++ assert.equal(dzenReceiptCodec.decode(old,binding).verification,undefined);
++ const proof=verify(observation);assert.equal(dzenReceiptCodec.decode({...old,publishedAt:proof.observedAt,verification:proof},binding).verification.objectId,'fixture-object');
++ assert.throws(()=>dzenReceiptCodec.decode({...old,publishedAt:proof.observedAt,verification:{...proof,accountId:'foreign'}},binding),/RPD_RECEIPT/);
++});
++test('DZEN-N04 verified delivery verb is Dzen-only; unsupported legacy peers reject it before any action',()=>{
++ const {decodePackage}=require(base+'/contract.js');const now=Date.now(),scope={projectId:7,provider:'dzen',accountId:'fixture-account',installationId:'fixture-slot'};
++ const binding={...scope,taskId:41,attemptId:81,jobId:null,workItemId:null,generation:1,revision:2,packageDigest:'a'.repeat(64),manifest:'fixture-manifest',key:'fixture-key'};
++ const packet={protocol:'planner-delivery/1',requestId:'fixture-request',operation:'deliver_verified',binding,issuedAt:new Date(now-1000).toISOString(),expiresAt:new Date(now+60000).toISOString(),payload:{}};
++ assert.equal(decodePackage(JSON.stringify(packet),scope,now).operation,'deliver_verified');
++ assert.throws(()=>decodePackage(JSON.stringify({...packet,binding:{...binding,provider:'vk'}}),{...scope,provider:'vk'},now),/RPD_INVALID/);
++ const old=require('/tmp/dzen-baseline-rpd/contract.js');assert.throws(()=>old.decodePackage(JSON.stringify(packet),scope,now),/RPD_INVALID/);
++});
++test('DZEN-N05 native public slug is read/verified against the original editor ID, never returned as an unverified guess',()=>{
++ const objectId='0123456789abcdef01234567',slug=Buffer.from(objectId,'hex').toString('base64url'),url='https://dzen.ru/a/'+slug;
++ const proof=api.verifyDzenObservation({...input,objectId},{...observation,url,canonical:url});assert.equal(proof.objectId,objectId);assert.equal(proof.publicUrl,url);
++ assert.throws(()=>api.verifyDzenObservation({...input,objectId},{...observation,url:'https://dzen.ru/a/'+objectId,canonical:'https://dzen.ru/a/'+objectId}),/RPD_DZEN_IDENTITY_UNCONFIRMED/);
++});
++test('DZEN-N06 an unread vanity author only uses retained native editor account evidence; a foreign author never matches',()=>{
++ const originalEditorUrl='https://dzen.ru/profile/editor/id/fixture-account/fixture-object/edit';
++ const proof=api.verifyDzenObservation({...input,originalEditorUrl},{...observation,accountIds:[]});assert.equal(proof.accountBasis,'retained_original_editor');
++ assert.throws(()=>api.verifyDzenObservation(input,{...observation,accountIds:[]}),/RPD_DZEN_IDENTITY_UNCONFIRMED/);
++ assert.throws(()=>api.verifyDzenObservation({...input,originalEditorUrl},{...observation,accountIds:['foreign']}),/RPD_DZEN_IDENTITY_UNCONFIRMED/);
++});
++test('DZEN-N07 numbers/operators/code identifiers are preserved by content identity normalization',()=>{
++ for(const [a,b] of [['2026. A fact','2025. A fact'],['1. A fact','2. A fact'],['__init__','init'],['2**3','23']])assert.notEqual(api.dzenTextHash(a),api.dzenTextHash(b));
++ assert.throws(()=>api.verifyDzenObservation(input,{...observation,truncated:true}),/RPD_DZEN_IDENTITY_UNCONFIRMED/);
++});
++test('DZEN-N08 legacy guessed hex URLs stay readable as unverified custody, never rewritten into a verified fact',()=>{
++ const {dzenReceiptCodec}=require(base+'/dzen-native-receipt.js'),objectId='0123456789abcdef01234567';
++ const binding={provider:'dzen',accountId:'fixture-account',attemptId:81,generation:1,packageDigest:'a'.repeat(64)};
++ const raw={attemptId:81,generation:1,packageDigest:binding.packageDigest,objectId,publicUrl:'https://dzen.ru/a/'+objectId,publishedAt:'2026-10-18T12:00:00.000Z'};
++ assert.deepEqual(dzenReceiptCodec.decode(raw,binding),raw);assert.equal(dzenReceiptCodec.decode(raw,binding).verification,undefined);
++});
++
++test('DZEN request templates retain protocol shape but never query, body or opaque identities',()=>{const {redactedDzenRequestPath}=require(base+'/dzen-editor-inspection.js');const value=redactedDzenRequestPath('https://dzen.ru/editor-api/v3/publisher/fixture-account/publications/secret-private-segment?access_token=secret-value','fixture-account');assert.equal(value,'/editor-api/v3/publisher/:account/publications/:other');assert.equal(value.includes('secret'),false);assert.equal(redactedDzenRequestPath('https://foreign.invalid/secret','fixture-account'),null);});
++
++test('DZEN probe allows only trusted static reads and never a native create, navigation, API or foreign script',()=>{const {dzenProbeAssetAllowed,dzenPublisherBinding}=require(base+'/dzen-editor-inspection.js');const req=(method,url,resourceType)=>({method:()=>method,url:()=>url,resourceType:()=>resourceType});assert.equal(dzenProbeAssetAllowed(req('GET','https://dzen.ru/static/chunk.js','script')),true);for(const args of [['POST','https://dzen.ru/editor-api/v2/add-publication','fetch'],['GET','https://dzen.ru/profile/editor/id/fixture/article/edit','document'],['GET','https://dzen.ru/editor-api/state.js','script'],['GET','https://foreign.invalid/script.js','script']])assert.equal(dzenProbeAssetAllowed(req(...args)),false);assert.equal(dzenPublisherBinding('{"publisherId":"fixture","secret":"never-return"}','fixture'),'matched');assert.equal(dzenPublisherBinding('{"publisherId":"other"}','fixture'),'mismatched');assert.equal(dzenPublisherBinding('not json','fixture'),'unreadable');});
+diff --git a/tests/tdpd/dzen-rollback-compatibility.test.cjs b/tests/tdpd/dzen-rollback-compatibility.test.cjs
+new file mode 100644
+index 00000000..52913b13
+--- /dev/null
++++ b/tests/tdpd/dzen-rollback-compatibility.test.cjs
+@@ -0,0 +1,22 @@
++const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),{createHash}=require('node:crypto');
++const base=process.env.RPD_DIST||'/opt/planner/rpd-dist',old='/tmp/dzen-baseline-rpd';
++const {DeliveryJournal}=require(base+'/journal.js'),{dzenReceiptCodec}=require(base+'/dzen-native-receipt.js'),{verifyDzenObservation}=require(base+'/dzen-native-verification.js');
++test('DZEN-RB01 post-write rollback keeps Dzen frozen and restores old VK without opening/reverting the new Dzen journal',async t=>{
++ const root=fs.mkdtempSync(path.join(os.tmpdir(),'dzen-rollback-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
++ const dzen={projectId:7,provider:'dzen',accountId:'fixture-account',installationId:'fixture-dzen'},dir=path.join(root,'dzen-journal');
++ const binding={...dzen,taskId:41,attemptId:81,jobId:null,workItemId:null,generation:1,revision:2,packageDigest:'a'.repeat(64),manifest:'fixture-manifest',key:'fixture-key'};
++ DeliveryJournal.initialize(dir,dzen,dzenReceiptCodec);const j=DeliveryJournal.open(dir,dzen,dzenReceiptCodec),observation={objectId:'fixture-object',accountId:dzen.accountId,imageIdentity:'get-zen_doc/42/image-id'};
++ j.prepare(binding);j.intent(binding,'mutation_intent');j.intent(binding,'submit_intent',observation);
++ const proof=verifyDzenObservation({...observation,placement:'article',title:'Synthetic title',text:'Synthetic body.',imageSha256:'a'.repeat(64)},
++  {url:'https://dzen.ru/a/fixture-object',canonical:'https://dzen.ru/a/fixture-object',accountIds:[dzen.accountId],title:'Synthetic title',text:'Synthetic body.',bodyCount:1,mediaIdentities:[observation.imageIdentity],restricted:false});
++ j.saveReceipt(binding,{attemptId:81,generation:1,packageDigest:binding.packageDigest,objectId:proof.objectId,publicUrl:proof.publicUrl,publishedAt:proof.observedAt,verification:proof});j.close();
++ const OldJournal=require(old+'/journal.js').DeliveryJournal,oldDzenCodec=require(old+'/dzen-browser-adapter.js').dzenReceiptCodec;
++ assert.throws(()=>OldJournal.open(dir,dzen,oldDzenCodec),/RPD_STORAGE/);
++ const before=createHash('sha256').update(fs.readFileSync(path.join(dir,'journal.sqlite'))).digest('hex');
++ const vk={projectId:7,provider:'vk',accountId:'-987',installationId:'fixture-vk'},vkDir=path.join(root,'vk-journal'),vkProfile=path.join(root,'vk-profile');fs.mkdirSync(vkProfile,{mode:0o700});
++ OldJournal.initialize(vkDir,vk,require(old+'/vk-browser-adapter.js').vkReceiptCodec);
++ const runtime=await require(old+'/runtime.js').startMultiActiveRuntime({schemaVersion:1,mode:'multi-active',providers:{vk:{scope:vk,authTokenSha256:'a'.repeat(64)}}},
++  {providers:{vk:{journal:vkDir,profile:vkProfile}},host:'127.0.0.1',port:0});
++ await runtime.close();assert.equal(createHash('sha256').update(fs.readFileSync(path.join(dir,'journal.sqlite'))).digest('hex'),before);
++ const retained=DeliveryJournal.open(dir,dzen,dzenReceiptCodec);assert.equal(retained.read(binding).receipt.verification.objectId,'fixture-object');retained.close();
++});
+diff --git a/tests/tdpd/dzen-verification-route.test.cjs b/tests/tdpd/dzen-verification-route.test.cjs
+new file mode 100644
+index 00000000..178af776
+--- /dev/null
++++ b/tests/tdpd/dzen-verification-route.test.cjs
+@@ -0,0 +1,28 @@
++const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{createHash}=require('node:crypto');
++const base=process.env.RPD_DIST||'/opt/planner/rpd-dist',Fastify=require('fastify');
++const {DeliveryJournal}=require(base+'/journal.js'),{DeliveryRunner}=require(base+'/runner.js'),{deliveryTraceId}=require(base+'/delivery-trace.js');
++const {dzenReceiptCodec}=require(base+'/dzen-native-receipt.js'),{registerDzenVerificationRoute}=require(base+'/dzen-verification-route.js'),{verifyDzenObservation}=require(base+'/dzen-native-verification.js');
++const scope={projectId:7,provider:'dzen',accountId:'fixture-account',installationId:'fixture-slot'},payload={placement:'article',text:'Synthetic body.',title:'Synthetic title'};
++const digest=createHash('sha256').update(JSON.stringify(Object.fromEntries(Object.keys(payload).sort().map(k=>[k,payload[k]])))).digest('hex');
++const binding={...scope,taskId:41,attemptId:81,jobId:null,workItemId:null,generation:1,revision:2,packageDigest:digest,manifest:'fixture-manifest',key:'fixture-key'},original={objectId:'fixture-object',accountId:scope.accountId};
++async function fixture(t,early=false,failCode='RPD_DEADLINE'){const root=fs.mkdtempSync(path.join(os.tmpdir(),'dzen-verify-')),dir=path.join(root,'journal');DeliveryJournal.initialize(dir,scope,dzenReceiptCodec);const journal=DeliveryJournal.open(dir,scope,dzenReceiptCodec),app=Fastify();
++ t.after(async()=>{await app.close();journal.close();fs.rmSync(root,{recursive:true,force:true});});
++ const runner=new DeliveryRunner({enabled:true,scope,journal,traceSink(){},control:{async start(){},async permit(){},async custody(){}},adapter:{async publish(_p,h){await h.beforeMutation();if(!early)await h.beforeSubmit(original);throw Error(failCode);},async stop(){}}});
++ const now=Date.now();assert.equal((await runner.run(JSON.stringify({protocol:'planner-delivery/1',requestId:'fixture-request',operation:'deliver',binding,issuedAt:new Date(now-1000).toISOString(),expiresAt:new Date(now+120000).toISOString(),payload}))).state,'verification_required');
++ const token='synthetic-only-token',state={reads:0,inspections:0,cleanupFail:false,busy:false};
++ registerDzenVerificationRoute(app,'/dzen',{scope,authTokenSha256:createHash('sha256').update(token).digest('hex'),journal,
++ async inspectDraft(_payload,seen){return{protocol:'dzen-retained-draft/1',objectId:seen.objectId,accountMatched:true,editorLoaded:true,titleMatches:true,bodyMatches:true,fileInputCount:1,imageInputCount:0,fileAccepts:['.jpg,.png'],imageCount:0,imageControlLabels:['Добавить изображение'],publishControlCount:1,blockedWrites:0};},async withBrowser(fn){if(state.busy)throw Error('RPD_BROWSER_BUSY');return fn();},async inspectEditor(){state.inspections++;return{protocol:"dzen-editor-inspection/1",accountMatched:true,articleChoices:1,articleTarget:"blank",articleHrefPath:null,blockedWrites:0,creationProbe:"offline",popupCount:1,creationRequestKinds:["editor_navigation"]};},async observe(expected,seen){state.reads++;assert.deepEqual(seen,original);assert.deepEqual(expected,payload);return verifyDzenObservation({...original,...expected},{url:'https://dzen.ru/a/fixture-object',canonical:'https://dzen.ru/a/fixture-object',accountIds:[scope.accountId],title:payload.title,text:payload.text,bodyCount:1,mediaIdentities:[],restricted:false});},async stop(){if(state.cleanupFail)throw Error('SECRET_MUST_NOT_ESCAPE');}});
++ return{app,journal,state,request:{method:'POST',url:'/dzen/verify-publication',headers:{authorization:'Bearer '+token},payload:{binding,traceId:deliveryTraceId(binding),payload}}};
++}
++test('DZEN-R01 original uncertain object is read without Submit or journal rewriting',async t=>{const f=await fixture(t),before=f.journal.read(binding),r=await f.app.inject(f.request);assert.equal(r.statusCode,200,r.body);assert.equal(r.json().receipt.verification.protocol,'dzen-native-publication/1');assert.equal(r.json().nativeReadOnly,true);assert.equal(f.state.reads,1);assert.deepEqual(f.journal.read(binding),before);});
++test('DZEN-R02 bad bearer, changed payload/binding/trace and busy browser make no native reads',async t=>{const f=await fixture(t);assert.equal((await f.app.inject({...f.request,headers:{}})).statusCode,401);
++ for(const change of [{binding:{...binding,revision:3}},{traceId:'b'.repeat(32)},{payload:{...payload,text:'Different'}}])assert.equal((await f.app.inject({...f.request,payload:{...f.request.payload,...change}})).statusCode,409);
++ f.state.busy=true;assert.equal((await f.app.inject(f.request)).statusCode,409);assert.equal(f.state.reads,0);
++});
++test('DZEN-R03 cleanup failure quarantines the retained journal and exposes no secret',async t=>{const f=await fixture(t);f.state.cleanupFail=true;const r=await f.app.inject(f.request);assert.equal(r.statusCode,409);assert.equal(f.journal.quarantined(),true);assert.equal(r.json().code,'RPD_CLEANUP_FAILED');assert.equal(r.body.includes('SECRET'),false);assert.equal(r.json().receipt,undefined);});
++
++test('DZEN-R04 early failure exposes bounded native diagnostics without a send, object adoption or journal rewrite',async t=>{const f=await fixture(t,true),before=f.journal.read(binding);for(const change of [{traceId:'b'.repeat(32)},{binding:{...binding,revision:99}},{payload:{...payload,text:'changed'}}])assert.equal((await f.app.inject({...f.request,payload:{...f.request.payload,...change}})).statusCode,409);assert.equal(f.state.inspections,0);const r=await f.app.inject(f.request);assert.equal(r.statusCode,409);assert.equal(r.json().code,'RPD_DZEN_EDITOR_OBJECT_NOT_RECORDED');assert.equal(r.json().editorInspection.articleTarget,'blank');assert.equal(r.json().editorInspection.creationProbe,'offline');assert.equal(f.state.inspections,1);assert.equal(f.state.reads,0);assert.equal(r.json().receipt,undefined);assert.deepEqual(f.journal.read(binding),before);});
++
++test('DZEN-R05 a retained continuation draft can be inspected read-only without adoption, another Create or Submit',async t=>{const f=await fixture(t,true,'RPD_UI_TIMEOUT'),now=Date.now();const {continueDzenPublication}=require(base+'/dzen-continuation.js');const trace=f.journal.readTrace(binding.taskId,deliveryTraceId(binding));const authorization={protocol:'dzen-pre-submit-continuation/1',authorizationId:900,actorId:'user:3',acceptedPackageHash:'a'.repeat(64),acceptPossibleBlankDraft:true,originalTraceSha256:createHash('sha256').update(JSON.stringify(trace.events)).digest('hex'),issuedAt:new Date(now-1000).toISOString(),expiresAt:new Date(now+120000).toISOString()};let creates=0;
++ await assert.rejects(continueDzenPublication({journal:f.journal,async withBrowser(fn){return fn();},adapter:{async publish(_p,h){creates++;await h.beforeMutation();await h.observeDraft(original);h.phase('image_upload');throw Error('RPD_UI_TIMEOUT');},async stop(){}}},{protocol:'planner-delivery/1',operation:'deliver_verified',requestId:'fixture',binding,payload,issuedAt:new Date(now-1000).toISOString(),expiresAt:new Date(now+120000).toISOString()},authorization));
++ const old=f.journal.read(binding),continued=f.journal.continuations().read(binding);assert.ok(continued?.draftObservation);const result=await f.app.inject(f.request);assert.equal(result.json().code,'RPD_DZEN_RETAINED_DRAFT');assert.equal(result.json().draftInspection.objectId,original.objectId);assert.equal(result.json().nativeReadOnly,true);assert.equal(result.json().receipt,undefined);assert.equal(creates,1);assert.deepEqual(f.journal.read(binding),old);assert.deepEqual(f.journal.continuations().read(binding),continued);});
+diff --git a/tests/tdpd/dzen-write-fence.test.cjs b/tests/tdpd/dzen-write-fence.test.cjs
+new file mode 100644
+index 00000000..63332b17
+--- /dev/null
++++ b/tests/tdpd/dzen-write-fence.test.cjs
+@@ -0,0 +1,22 @@
++const test=require('node:test'),assert=require('node:assert/strict');
++const {DzenWriteFence}=require((process.env.RPD_DIST||'/opt/planner/rpd-dist')+'/dzen-write-fence.js');
++const root='https://dzen.ru/editor-api/v2/publisher/fixture-account/publication',object='fixture-object';
++test('DZEN-F01 no native mutation can leave the browser before durable editing admission',()=>{
++ const f=new DzenWriteFence('fixture-account');assert.equal(f.allows('POST',root,null),false);assert.equal(f.allows('POST','https://dzen.ru/editor-api/v2/add-image',object),false);assert.equal(f.allows('POST',root+'/'+object+'/publish',object),false);assert.equal(f.submitCount,0);
++});
++test('DZEN-F02 one native create/upload and final Submit; foreign objects/accounts and a second Publish are blocked',()=>{
++ const f=new DzenWriteFence('fixture-account');f.beginEditing();assert.equal(f.allows('POST',root,null),true);assert.equal(f.allows('POST',root,null),false);
++ assert.equal(f.allows('POST',root+'/'+object,object),true);assert.equal(f.allows('POST',root.replace('fixture-account','foreign')+'/'+object,object),false);
++ assert.equal(f.allows('POST','https://dzen.ru/editor-api/v2/add-image',object),true);assert.equal(f.allows('POST','https://dzen.ru/editor-api/v2/add-image',object),false);
++ f.permitSubmit(object);assert.equal(f.allows('POST',root+'/different/publish',object),false);assert.equal(f.allows('POST',root+'/'+object+'/publish',object),true);assert.equal(f.allows('POST',root+'/'+object+'/publish',object),false);assert.equal(f.submitCount,1);
++ assert.equal(f.allows('POST',root+'/'+object,object),false);assert.equal(f.allows('GET','https://dzen.ru/a/fixture-public',object),true);
++});
++test('DZEN-F03 unrelated/notification writes, mutating GETs and foreign origins never pass',()=>{
++ const f=new DzenWriteFence('fixture-account');f.beginEditing();for(const [method,url] of [['POST','https://dzen.ru/api/comments/like'],['GET','https://dzen.ru/api/mark-read'],['POST','https://foreign.invalid/editor-api/v2/add-image'],['DELETE',root+'/'+object]])assert.equal(f.allows(method,url,object),false);
++});
++test('DZEN-F04 an unimplemented native format fails before browser or mutation hooks',async()=>{
++ const {DzenBrowserDeliveryAdapter}=require((process.env.RPD_DIST||'/opt/planner/rpd-dist')+'/dzen-browser-adapter.js');let mutations=0;
++ const adapter=new DzenBrowserDeliveryAdapter('/tmp/synthetic-unused-profile');
++ await assert.rejects(adapter.publish({operation:'deliver_verified',binding:{accountId:'fixture-account'},payload:{placement:'post',text:'Synthetic'}},{async beforeMutation(){mutations++;},async beforeSubmit(){mutations++;}},new AbortController().signal),/RPD_DZEN_FORMAT_NOT_VERIFIED/);assert.equal(mutations,0);
++});
++test('DZEN-F05 current native add-publication is admitted once only for the bound publisher after durable admission',()=>{const endpoint='https://dzen.ru/editor-api/v2/add-publication',body=JSON.stringify({publisherId:'fixture-account',type:'article'});const before=new DzenWriteFence('fixture-account');assert.equal(before.allows('POST',endpoint,null,body),false);const f=new DzenWriteFence('fixture-account');f.beginEditing();assert.equal(f.allows('POST',endpoint,null,'{"publisherId":"foreign"}'),false);assert.equal(f.allows('POST',endpoint,null,'not json'),false);assert.equal(f.allows('POST',endpoint,null,body),true);assert.equal(f.allows('POST',endpoint,null,body),false);assert.equal(f.submitCount,0);});
+diff --git a/tests/tdpd/provider-delivery-observation.test.cjs b/tests/tdpd/provider-delivery-observation.test.cjs
+index c2562f5b..4178b322 100644
+--- a/tests/tdpd/provider-delivery-observation.test.cjs
++++ b/tests/tdpd/provider-delivery-observation.test.cjs
+@@ -41,3 +41,5 @@ test('RPD-O04 VK preserves absent pre-submit identity instead of synthesizing an
+     const record=journal.read(vkBinding);assert.equal(record.submitObservation,undefined);
+     assert.equal(record.binding.jobId,null);assert.equal(record.binding.workItemId,null);
+ });
++test('RPD-O04 an original Dzen draft is durable before fill and cannot be replaced by another object at Submit',async t=>{const f=fixture(t,observation);f.runner.options.adapter.publish=async(_p,h)=>{await h.beforeMutation();await h.observeDraft(observation);assert.deepEqual(f.journal.read(binding).draftObservation,observation);throw Error('RPD_UI_TIMEOUT');};assert.equal((await f.runner.run(packet)).state,'verification_required');assert.deepEqual(f.journal.read(binding).draftObservation,observation);assert.equal(f.journal.read(binding).submitObservation,undefined);assert.equal(f.permits,0);});
++test('RPD-O05 a retained original draft cannot change identity at final permission',async t=>{const f=fixture(t,observation);f.runner.options.adapter.publish=async(_p,h)=>{await h.beforeMutation();await h.observeDraft(observation);await h.beforeSubmit({...observation,objectId:'different-object'});return receipt;};assert.equal((await f.runner.run(packet)).state,'verification_required');assert.equal(f.permits,0);assert.equal(f.journal.read(binding).draftObservation.objectId,observation.objectId);assert.equal(f.journal.read(binding).submitObservation,undefined);});
+diff --git a/tests/tdpd/vk-wall-readback.test.cjs b/tests/tdpd/vk-wall-readback.test.cjs
+index 671093af..a8087d08 100644
+--- a/tests/tdpd/vk-wall-readback.test.cjs
++++ b/tests/tdpd/vk-wall-readback.test.cjs
+@@ -1,6 +1,6 @@
+ const test=require('node:test');
+ const assert=require('node:assert/strict');
+-const {observeWall,wallId}=require('../../rpd-dist/vk-wall-readback');
++const {observeWall,wallId}=require((process.env.RPD_DIST||'/opt/planner/rpd-dist')+'/vk-wall-readback');
+ const text='Year review https://t.me/test?start=unique';
+ const post={id:'-987_33',body:text,photos:['-987_88']};
+ function page(rows,detail=[post]){

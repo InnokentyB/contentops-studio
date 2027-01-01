@@ -1,0 +1,3 @@
+const fs=require('node:fs'),path=require('node:path'),ts=require('typescript');
+const root='/workspace/src',out='/tmp/dzen-build/dist';fs.cpSync('/opt/planner/dist',out,{recursive:true});
+for(const file of fs.readdirSync(root+'/services').filter(x=>(x.startsWith('dzen_')||['publication_fact.service.ts','publication_trace_contract.ts'].includes(x))&&x.endsWith('.ts'))){const source=root+'/services/'+file;const code=ts.transpileModule(fs.readFileSync(source,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText;fs.writeFileSync(out+'/services/'+file.replace(/\.ts$/,'.js'),code);}

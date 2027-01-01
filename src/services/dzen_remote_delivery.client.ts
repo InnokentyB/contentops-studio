@@ -1,5 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { resolveEffectiveChannelConfig } from '../utils/channel.utils';
+import {requireVerifiedDzenReceipt,type VerifiedDzenReceipt} from './dzen_verification_contract';
+import {RemotePublicationError,boundedRemoteJson,traceEventSchema} from './publication_trace';
+import {z} from 'zod';
+import {deliveryCode} from './publication_trace_contract';
+import {dzenEditorInspectionSchema,DzenEditorInspectionError,dzenRetainedDraftSchema,DzenRetainedDraftError} from './dzen_editor_diagnostic';
 
 export interface DzenRemoteDeliveryConfig {
     endpoint: string;
@@ -20,12 +25,16 @@ export interface DzenRemoteDeliveryParams {
     idempotencyKey: string;
     revision?: number;
     attemptId?: number;
+    jobId?: string;
+    imageSha256?: string;
 }
 
 export interface DzenRemoteDeliveryResult {
     adapter: 'dzen';
     deliveryMethod: 'dzen_remote_adapter';
     publishedLink: string;
+    receipt:VerifiedDzenReceipt;
+    traceId:string;
     metrics: {
         dzen_account_id: string;
         dzen_object_id: string;
@@ -113,6 +122,8 @@ export async function deliverDzenViaRemoteAdapter(
         env?: Record<string, string | undefined>;
         fetchImpl?: FetchLike;
         nowMs?: () => number;
+        verifyExisting?: boolean;
+        continuation?: {protocol:'dzen-pre-submit-continuation/1';authorizationId:number;actorId:string;acceptedPackageHash:string;acceptPossibleBlankDraft:true;originalTraceSha256:string;issuedAt:string;expiresAt:string};
     }
 ): Promise<DzenRemoteDeliveryResult> {
     const env = options?.env ?? process.env;
@@ -141,10 +152,12 @@ export async function deliverDzenViaRemoteAdapter(
     if (imageUrl && !isSafeHttpsEndpoint(imageUrl)) {
         throw new Error('[DZEN_IMAGE_URL_INVALID] Dzen imageUrl must be a valid HTTPS URL');
     }
+    if(imageUrl&&(!params.imageSha256||!/^[a-f0-9]{64}$/.test(params.imageSha256)))throw Error('[DZEN_REMOTE_IMAGE_BINDING_REQUIRED] The approved image SHA-256 is required before delivery; prepare the accepted package.');
 
     const payload: Record<string, string> = { placement, text };
     if (title) payload.title = title;
     if (imageUrl) payload.imageUrl = imageUrl;
+    if(imageUrl&&params.imageSha256)payload.imageSha256=params.imageSha256;
 
     const packageDigest = createHash('sha256').update(canonicalPayloadJson(payload), 'utf8').digest('hex');
     const nowMs = options?.nowMs ? options.nowMs() : Date.now();
@@ -157,7 +170,7 @@ export async function deliverDzenViaRemoteAdapter(
     const packet = {
         protocol: 'planner-delivery/1' as const,
         requestId,
-        operation: 'deliver' as const,
+        operation: 'deliver_verified' as const,
         binding: {
             projectId: config.projectId,
             provider: 'dzen' as const,
@@ -165,7 +178,7 @@ export async function deliverDzenViaRemoteAdapter(
             installationId: config.installationId,
             taskId,
             attemptId,
-            jobId: randomUUID(),
+            jobId: params.jobId??randomUUID(),
             workItemId: null,
             generation: 1,
             revision,
@@ -177,6 +190,7 @@ export async function deliverDzenViaRemoteAdapter(
         expiresAt: new Date(nowMs + 175000).toISOString(),
         payload,
     };
+    const traceId=createHash('sha256').update(JSON.stringify(['projectId','provider','accountId','installationId','taskId','attemptId','jobId','workItemId','generation','revision','packageDigest','manifest','key'].map(key=>packet.binding[key as keyof typeof packet.binding]))).digest('hex').slice(0,32);
 
     const serializedPacket = JSON.stringify(packet);
     if (Buffer.byteLength(serializedPacket, 'utf8') > MAX_DZEN_ENVELOPE_BYTES) {
@@ -186,61 +200,68 @@ export async function deliverDzenViaRemoteAdapter(
     const fetchImpl = options?.fetchImpl ?? fetch;
     let response: Response;
     try {
-        response = await fetchImpl(config.endpoint, {
+        const endpoint=options?.verifyExisting?config.endpoint.replace(/\/deliver$/,'/verify-publication'):config.endpoint;
+        if(options?.verifyExisting&&endpoint===config.endpoint)throw Error('DZEN_VERIFICATION_ENDPOINT_INVALID');
+        response = await fetchImpl(endpoint, {
             method: 'POST',
             headers: {
                 'content-type': 'application/json',
                 authorization: `Bearer ${config.bearerToken}`,
             },
-            body: serializedPacket,
+            body: options?.verifyExisting?JSON.stringify({binding:packet.binding,traceId,payload,...(options.continuation?{continuation:options.continuation}:{})}):serializedPacket,
             redirect: 'error',
             signal: AbortSignal.timeout(185_000),
         });
     } catch (error: unknown) {
-        const reason = error instanceof Error ? error.name : 'network_error';
-        throw new Error(`[DZEN_REMOTE_DELIVERY_TRANSPORT_FAILED] Remote Dzen adapter unreachable (${reason})`);
+        const reason = error instanceof Error&&['Error','TypeError','AbortError','TimeoutError'].includes(error.name) ? error.name : 'network_error';
+        throw new RemotePublicationError(`[DZEN_REMOTE_DELIVERY_TRANSPORT_FAILED] Remote Dzen adapter unreachable (${reason}); reconcile the original attempt without another send.`,traceId);
     }
 
     let body: Record<string, unknown> | null = null;
     try {
-        body = (await response.json()) as Record<string, unknown>;
+        body = z.record(z.string(),z.unknown()).parse(await boundedRemoteJson(response));
     } catch {
-        body = null;
+        throw new RemotePublicationError('[DZEN_REMOTE_RESPONSE_INVALID] Remote response is invalid or exceeds the bounded size; reconcile the original attempt.',traceId);
     }
+    const parsedDiagnostic=traceEventSchema.safeParse(body.diagnostic);
+    const d=parsedDiagnostic.success?parsedDiagnostic.data:undefined;
+    const diagnostic=d&&d.projectId===params.projectId&&d.taskId===taskId&&d.attemptId===attemptId&&d.provider==='dzen'&&d.traceId===traceId?d:undefined;
 
     if (response.status === 401 || response.status === 403) {
-        throw new Error(`[DZEN_REMOTE_DELIVERY_UNAUTHORIZED] Remote Dzen adapter rejected credentials (HTTP ${response.status})`);
+        throw new RemotePublicationError(`[DZEN_REMOTE_DELIVERY_UNAUTHORIZED] Remote Dzen adapter rejected credentials (HTTP ${response.status}); inspect the registered connection.`,traceId,diagnostic);
     }
     if (response.status === 409) {
-        const code = typeof body?.code === 'string' ? body.code : 'blocked';
-        throw new Error(`[DZEN_REMOTE_DELIVERY_BLOCKED] Remote Dzen adapter blocked delivery (${code})`);
+        if(options?.verifyExisting&&body.code==='RPD_DZEN_RETAINED_DRAFT'&&body.traceId===traceId&&JSON.stringify(body.binding)===JSON.stringify(packet.binding)){
+            const inspection=dzenRetainedDraftSchema.safeParse(body.draftInspection);if(inspection.success)throw new DzenRetainedDraftError(traceId,inspection.data);
+        }
+        if(options?.verifyExisting&&body.code==='RPD_DZEN_EDITOR_OBJECT_NOT_RECORDED'&&body.traceId===traceId&&JSON.stringify(body.binding)===JSON.stringify(packet.binding)){
+            const inspection=dzenEditorInspectionSchema.safeParse(body.editorInspection);
+            if(inspection.success&&(!inspection.data.articleHrefPath||inspection.data.articleHrefPath.startsWith(`/profile/editor/id/${config.accountId}/`)))throw new DzenEditorInspectionError(traceId,inspection.data,typeof body.originalTraceSha256==='string'&&/^[a-f0-9]{64}$/.test(body.originalTraceSha256)?body.originalTraceSha256:undefined);
+        }
+        const parsedCode=deliveryCode.safeParse(body.code);const code=parsedCode.success?parsedCode.data:'RPD_BLOCKED';
+        throw new RemotePublicationError(`[DZEN_REMOTE_DELIVERY_BLOCKED] Remote Dzen adapter blocked delivery (${code}); reconcile the original attempt.`,traceId,diagnostic);
     }
     if (body?.state === 'failed_before_submit') {
-        const reason = typeof body?.reason === 'string' && /^[A-Z0-9_]{1,40}$/.test(body.reason) ? body.reason : 'RPD_PRE_SUBMIT_FAILED';
-        throw new Error(`[DZEN_REMOTE_DELIVERY_FAILED_BEFORE_SUBMIT:${reason}] Remote Dzen adapter failed before provider mutation`);
+        const parsedReason=deliveryCode.safeParse(body.reason);const reason=parsedReason.success?parsedReason.data:'RPD_OPERATION_FAILED';
+        throw new RemotePublicationError(`[DZEN_REMOTE_DELIVERY_FAILED_BEFORE_SUBMIT:${reason}] Remote Dzen adapter stopped before provider mutation; inspect the original attempt.`,traceId,diagnostic);
     }
-    if (!response.ok || body?.state !== 'custody_acknowledged') {
-        const state = typeof body?.state === 'string' ? body.state : `http_${response.status}`;
-        const code = typeof body?.code === 'string' ? `:${body.code}` : '';
-        throw new Error(`[DZEN_REMOTE_DELIVERY_FAILED] Remote Dzen adapter did not acknowledge custody (${state}${code})`);
+    if (!response.ok || body?.state !== (options?.verifyExisting?'VERIFIED':'custody_acknowledged')) {
+        const state = typeof body?.state === 'string'&&['disabled','blocked','failed_before_submit','verification_required','receipt_held','custody_acknowledged','VERIFIED'].includes(body.state) ? body.state : `http_${response.status}`;
+        const parsedCode=deliveryCode.safeParse(body.code);const code=parsedCode.success?`:${parsedCode.data}`:'';
+        throw new RemotePublicationError(`[DZEN_REMOTE_DELIVERY_FAILED] Remote Dzen adapter did not acknowledge verified custody (${state}${code}); reconcile without another send.`,traceId,diagnostic);
     }
 
-    const receipt = body.receipt && typeof body.receipt === 'object'
-        ? (body.receipt as Record<string, unknown>)
-        : null;
-    const objectId = typeof receipt?.objectId === 'string' ? receipt.objectId : '';
-    const publicUrl = typeof receipt?.publicUrl === 'string' ? receipt.publicUrl : '';
-    const publishedAt = typeof receipt?.publishedAt === 'string' ? receipt.publishedAt : new Date(nowMs).toISOString();
-    const expectedUrl = `https://dzen.ru/a/${objectId}`;
-
-    if (!DZEN_ID_RE.test(objectId) || publicUrl !== expectedUrl) {
-        throw new Error('[DZEN_REMOTE_DELIVERY_RECEIPT_INVALID] Remote Dzen adapter returned invalid publication receipt');
-    }
+    if(options?.verifyExisting&&(body.protocol!=='planner-dzen-publication-verification/1'||JSON.stringify(body.binding)!==JSON.stringify(packet.binding)||body.traceId!==traceId))throw Error('[DZEN_REMOTE_DELIVERY_RECEIPT_INVALID] Verification response is not bound to the original attempt; do not resend.');
+    let receipt:VerifiedDzenReceipt;
+    try{receipt=requireVerifiedDzenReceipt(body.receipt,{attemptId,digest:packageDigest,accountId:config.accountId,title,text,placement,imageSha256:params.imageSha256},options?.nowMs?nowMs:Date.now());}
+    catch(error:unknown){const code=error instanceof Error&&error.message.startsWith('[DZEN_REMOTE_VERIFICATION_REQUIRED]')?'DZEN_REMOTE_VERIFICATION_REQUIRED':'DZEN_REMOTE_DELIVERY_RECEIPT_INVALID';throw new RemotePublicationError(`[${code}] Native proof is missing or does not match the retained accepted package; reconcile without another send.`,traceId,diagnostic);}
+    const{objectId,publicUrl,publishedAt}=receipt;
 
     return {
         adapter: 'dzen',
         deliveryMethod: 'dzen_remote_adapter',
         publishedLink: publicUrl,
+        receipt,traceId,
         metrics: {
             dzen_account_id: config.accountId,
             dzen_object_id: objectId,
