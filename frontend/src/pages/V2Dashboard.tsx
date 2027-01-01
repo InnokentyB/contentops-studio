@@ -1,7 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import type { ApiJson } from '../types/api-json'
 import { Link } from 'react-router-dom'
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, useLayoutEffect } from 'react'
 import { format } from 'date-fns'
 import { api } from '../api'
 import { useAuth } from '../context/auth'
@@ -42,24 +42,32 @@ interface ChatMessage {
 
 // ─── Strategy Assistant Chat Panel ──────────────────────────────────────────
 
-function StrategyChat() {
+function StrategyChat({ projectId }: { projectId: number }) {
     const { locale } = useLocale()
+    const { showToast } = useToast()
+    const queryClient = useQueryClient()
     const [messages, setMessages] = useState<ChatMessage[]>([])
     const [input, setInput] = useState('')
     const [isLoading, setIsLoading] = useState(false)
+    const [isClearing, setIsClearing] = useState(false)
     const [showPromptEditor, setShowPromptEditor] = useState(false)
     const [systemPrompt, setSystemPrompt] = useState('')
     const [isSavingPrompt, setIsSavingPrompt] = useState(false)
     const messagesEndRef = useRef<HTMLDivElement>(null)
+    const generation = useRef(0)
+    const projectScope = { headers: { 'x-project-id': String(projectId) } }
+    const historyKey = ['strategy_chat_history', projectId]
+
+    useLayoutEffect(() => () => { generation.current += 1 }, [])
 
     const { data: settings } = useQuery<{ systemPrompt: string }>({
-        queryKey: ['strategy_chat_settings', locale],
-        queryFn: () => api.get(`/api/v2/strategy-chat/settings?language=${locale}`),
+        queryKey: ['strategy_chat_settings', projectId, locale],
+        queryFn: ({ signal }) => api.get(`/api/v2/strategy-chat/settings?language=${locale}`, { ...projectScope, signal }),
     })
 
-    const { data: savedHistory, refetch: refetchHistory } = useQuery<{ messages: ChatMessage[] }>({
-        queryKey: ['strategy_chat_history'],
-        queryFn: () => api.get('/api/v2/strategy-chat/history'),
+    const { data: savedHistory } = useQuery<{ messages: ChatMessage[] }>({
+        queryKey: historyKey,
+        queryFn: ({ signal }) => api.get('/api/v2/strategy-chat/history', { ...projectScope, signal }),
     })
 
     useEffect(() => {
@@ -76,34 +84,66 @@ function StrategyChat() {
 
     const sendMessage = async () => {
         const trimmed = input.trim()
-        if (!trimmed || isLoading) return
+        if (!trimmed || isLoading || isClearing) return
 
+        const requestGeneration = generation.current
         const newMessages: ChatMessage[] = [...messages, { role: 'user', content: trimmed }]
         setMessages(newMessages)
         setInput('')
         setIsLoading(true)
 
         try {
-            const res = await api.post('/api/v2/strategy-chat', {
+            const result: { reply: string; messages: ChatMessage[] } = await api.post('/api/v2/strategy-chat', {
                 message: trimmed,
                 language: locale
-            })
-            setMessages(res.data.messages || [...newMessages, { role: 'assistant', content: res.data.reply }])
-            refetchHistory()
-        } catch (e: ApiJson) {
+            }, projectScope)
+            if (requestGeneration !== generation.current) return
+            await queryClient.cancelQueries({ queryKey: historyKey })
+            if (requestGeneration !== generation.current) return
+            queryClient.setQueryData(historyKey, { messages: result.messages })
+            setMessages(result.messages)
+        } catch (error) {
+            if (requestGeneration !== generation.current) return
             setMessages([...newMessages, {
                 role: 'assistant',
-                content: `⚠️ ${locale === 'ru' ? 'Ошибка' : 'Error'}: ${e.response?.data?.error || e.message}`
+                content: `⚠️ ${locale === 'ru' ? 'Ошибка' : 'Error'}: ${error instanceof Error ? error.message : 'Request failed'}`
             }])
         } finally {
+            if (requestGeneration === generation.current) setIsLoading(false)
+        }
+    }
+
+    const clearHistory = async () => {
+        const requestGeneration = generation.current
+        setIsClearing(true)
+        try {
+            await api.delete('/api/v2/strategy-chat/history', projectScope)
+            if (requestGeneration !== generation.current) {
+                void queryClient.invalidateQueries({ queryKey: historyKey })
+                return
+            }
+            const clearGeneration = ++generation.current
+            await queryClient.cancelQueries({ queryKey: historyKey })
+            if (clearGeneration !== generation.current) {
+                void queryClient.invalidateQueries({ queryKey: historyKey })
+                return
+            }
+            queryClient.setQueryData(historyKey, { messages: [] })
+            setMessages([])
             setIsLoading(false)
+        } catch (error) {
+            if (requestGeneration === generation.current) {
+                showToast(error instanceof Error ? error.message : (locale === 'ru' ? 'Не удалось очистить диалог' : 'Could not clear the conversation'), 'error')
+            }
+        } finally {
+            setIsClearing(false)
         }
     }
 
     const savePrompt = async () => {
         setIsSavingPrompt(true)
         try {
-            await api.put('/api/v2/strategy-chat/settings', { systemPrompt })
+            await api.put('/api/v2/strategy-chat/settings', { systemPrompt }, projectScope)
             setShowPromptEditor(false)
         } finally {
             setIsSavingPrompt(false)
@@ -126,11 +166,9 @@ function StrategyChat() {
                 <div className="flex gap-2">
                     {messages.length > 0 && (
                         <button 
-                            onClick={async () => {
-                                await api.delete('/api/v2/strategy-chat/history')
-                                setMessages([])
-                                refetchHistory()
-                            }}
+                            onClick={clearHistory}
+                            aria-label={locale === 'ru' ? 'Очистить диалог' : 'Clear conversation'}
+                            disabled={isClearing}
                             className="p-2 hover:bg-white/20 rounded-full transition-colors text-on-surface-variant"
                         >
                             <span className="material-symbols-outlined text-lg">delete_sweep</span>
@@ -226,12 +264,12 @@ function StrategyChat() {
                         onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); } }}
                         placeholder="Message AI..."
                         rows={1}
-                        disabled={isLoading}
+                        disabled={isLoading || isClearing}
                         className="w-full bg-white border-2 border-transparent focus:border-primary/20 rounded-2xl py-4 pl-5 pr-14 text-sm font-medium transition-all shadow-lg outline-none resize-none"
                     />
                     <button 
                         onClick={sendMessage}
-                        disabled={isLoading || !input.trim()}
+                        disabled={isLoading || isClearing || !input.trim()}
                         className="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 ai-gradient text-white rounded-xl flex items-center justify-center shadow-lg hover:scale-105 active:scale-95 transition-all disabled:opacity-30"
                     >
                         <span className="material-symbols-outlined">send</span>
@@ -708,7 +746,7 @@ export default function V2Dashboard() {
 
                     {/* Matrix AI Sideboard */}
                     <div className="sticky top-10 space-y-6">
-                        <StrategyChat />
+                        <StrategyChat key={currentProject.id} projectId={currentProject.id} />
                         
                         <div className="bg-primary text-white p-8 rounded-[2.5rem] shadow-2xl relative overflow-hidden group">
                            <div className="absolute -right-8 -bottom-8 w-40 h-40 bg-white/10 rounded-full blur-3xl group-hover:scale-150 transition-transform duration-1000"></div>

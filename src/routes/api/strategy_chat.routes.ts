@@ -2,6 +2,7 @@ import { FastifyInstance } from 'fastify';
 import prisma from '../../db';
 import aiGateway from '../../services/ai_gateway.service';
 import { modelForRole } from '../../services/model_policy.service';
+import { appendStrategyChatHistory, clearStrategyChatHistory, readStrategyChatHistory } from '../../services/strategy_chat_history.service';
 
 function strategyLanguage(raw?: string): 'en' | 'ru' {
     return raw?.trim().toLowerCase() === 'en' ? 'en' : 'ru';
@@ -50,20 +51,13 @@ export default async function strategyChatRoutes(fastify: FastifyInstance) {
 
     fastify.get('/api/v2/strategy-chat/history', async (request) => {
         const projectId = (request as any).projectId;
-        const setting = await prisma.projectSettings.findUnique({
-            where: { project_id_key: { project_id: projectId, key: 'strategy_assistant_history' } }
-        });
-        try {
-            const messages = JSON.parse(setting?.value || '[]');
-            return { messages: Array.isArray(messages) ? messages.slice(-40) : [] };
-        } catch {
-            return { messages: [] };
-        }
+        const { messages } = await readStrategyChatHistory(projectId);
+        return { messages };
     });
 
     fastify.delete('/api/v2/strategy-chat/history', async (request) => {
         const projectId = (request as any).projectId;
-        await prisma.projectSettings.deleteMany({ where: { project_id: projectId, key: 'strategy_assistant_history' } });
+        await clearStrategyChatHistory(projectId);
         return { success: true };
     });
 
@@ -85,6 +79,8 @@ export default async function strategyChatRoutes(fastify: FastifyInstance) {
         if (message.length > 4000) {
             return reply.code(400).send({ error: 'Message exceeds maximum length of 4000 characters' });
         }
+
+        const history = await readStrategyChatHistory(projectId);
 
         // Load custom system prompt (or use default)
         const setting = await prisma.projectSettings.findUnique({
@@ -109,20 +105,9 @@ export default async function strategyChatRoutes(fastify: FastifyInstance) {
             : '\n\nОтвечай по-русски, даже если исходный контекст содержит другой язык.';
 
         const openai = aiGateway.getOpenAIClient(process.env.OPENAI_API_KEY || '', 45000);
-        const historySetting = await prisma.projectSettings.findUnique({
-            where: { project_id_key: { project_id: projectId, key: 'strategy_assistant_history' } }
-        });
-        let history: { role: 'user' | 'assistant'; content: string }[] = [];
-        try {
-            const parsed = JSON.parse(historySetting?.value || '[]');
-            history = Array.isArray(parsed)
-                ? parsed.filter((item) => item && (item.role === 'user' || item.role === 'assistant') && typeof item.content === 'string').slice(-20)
-                : [];
-        } catch { /* Ignore malformed legacy chat history. */ }
-
         const messages = [
             { role: 'system' as const, content: systemPrompt + contextStr + languageRule },
-            ...history.slice(-10), // keep last 10 turns for context
+            ...history.messages.slice(-10),
             { role: 'user' as const, content: message }
         ];
 
@@ -135,13 +120,11 @@ export default async function strategyChatRoutes(fastify: FastifyInstance) {
                 timeout: 45000
             });
             const reply_text = completion.choices[0]?.message.content || '';
-            const nextHistory = [...history, { role: 'user' as const, content: message.trim() }, { role: 'assistant' as const, content: reply_text }].slice(-40);
-            await prisma.projectSettings.upsert({
-                where: { project_id_key: { project_id: projectId, key: 'strategy_assistant_history' } },
-                update: { value: JSON.stringify(nextHistory) },
-                create: { project_id: projectId, key: 'strategy_assistant_history', value: JSON.stringify(nextHistory) }
-            });
-            return { reply: reply_text, messages: nextHistory };
+            const result = await appendStrategyChatHistory(projectId, history.generation, [
+                { role: 'user', content: message.trim() },
+                { role: 'assistant', content: reply_text }
+            ]);
+            return { reply: result.discarded ? '' : reply_text, messages: result.messages };
         } catch (e: any) {
             reply.code(500).send({ error: e.message || 'AI request failed' });
         }

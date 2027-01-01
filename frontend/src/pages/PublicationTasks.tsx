@@ -10,6 +10,7 @@ import ContentMarkupRenderer from '../components/ContentMarkupRenderer'
 import ResourcePreviewCard from '../components/ResourcePreviewCard'
 import { useLocale } from '../i18n/locale'
 import { useCurrentTime } from '../hooks/useCurrentTime'
+import { usePublicationTaskCritic } from '../hooks/usePublicationTaskCritic'
 import { publicationOutcomeMessage } from '../utils/publicationOutcomeMessage'
 
 type JsonRecord = Record<string, ApiJson>
@@ -1100,28 +1101,17 @@ export default function PublicationTasks() {
         }
     })
 
-    const runCriticCheck = useMutation({
-        mutationFn: () => {
-            if (!activeTaskId) throw new Error(tr('Задача не выбрана', 'No task selected'))
-            const reviewText = (selectedTask?.quality_report?.handoff_bundle as JsonRecord | undefined)?.publication?.body
-                || selectedTask?.workspace_context?.source_content
-                || ''
-            return publicationTasksApi.criticCheck(activeTaskId, { text: reviewText })
-        },
-        onSuccess: (result: CriticReview) => {
+    const { review: runCriticCheck, fix: runCriticFixer } = usePublicationTaskCritic<CriticReview>({
+        projectId: currentProject?.id,
+        taskId: activeTaskId,
+        reviewText: () => (selectedTask?.quality_report?.handoff_bundle as JsonRecord | undefined)?.publication?.body
+            || selectedTask?.workspace_context?.source_content || '',
+        fixText: () => publicationBody || selectedTask?.workspace_context?.source_content || '',
+        onReview: result => {
             setCriticReport(result)
             setTaskMessage(tr('Проверка критиком завершена. Отчёт обновлён.', 'Critic review completed. Report updated.'))
-            refreshTasks()
-        }
-    })
-
-    const runCriticFixer = useMutation({
-        mutationFn: () => {
-            if (!activeTaskId) throw new Error(tr('Задача не выбрана', 'No task selected'))
-            const reviewText = publicationBody || selectedTask?.workspace_context?.source_content || ''
-            return publicationTasksApi.fixWithCritic(activeTaskId, { text: reviewText })
         },
-        onSuccess: (result: ApiJson) => {
+        onFix: result => {
             if (typeof result?.updated_text === 'string') {
                 setPublicationBody(result.updated_text)
             }
@@ -1129,7 +1119,6 @@ export default function PublicationTasks() {
                 setCriticReport(result.critic_review)
             }
             setTaskMessage(tr('Фиксер применил замечания критика и обновил текст публикации.', 'The fixer applied the critic feedback and updated the publication content.'))
-            refreshTasks()
         }
     })
 
@@ -1217,7 +1206,6 @@ export default function PublicationTasks() {
     const resetSaveTaskContent = saveTaskContent.reset
     const resetConfirmPublication = confirmPublication.reset
     const resetPublishTaskNow = publishTaskNow.reset
-    const resetRunCriticCheck = runCriticCheck.reset
     const resetGenerateTaskImage = generateTaskImage.reset
     const resetUploadTaskImage = uploadTaskImage.reset
     const resetCollectMetrics = collectMetrics.reset
@@ -1229,7 +1217,6 @@ export default function PublicationTasks() {
         resetSaveTaskContent()
         resetConfirmPublication()
         resetPublishTaskNow()
-        resetRunCriticCheck()
         resetGenerateTaskImage()
         resetUploadTaskImage()
         resetCollectMetrics()
@@ -1245,7 +1232,6 @@ export default function PublicationTasks() {
         resetPrepareHandoff,
         resetPublishTaskNow,
         resetRecordMetrics,
-        resetRunCriticCheck,
         resetSaveTaskContent,
         resetSendCommentAlert
     ])
